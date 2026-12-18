@@ -1,0 +1,895 @@
+package app.waweb.local
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class StoredMessage(
+    val body: String,
+    val sender: String,
+    val fromMe: Boolean,
+    val timestamp: Long,
+    val type: String = "chat",
+    val mediaDesc: String = "",
+)
+
+data class KeywordRule(
+    val id: Long,
+    val pattern: String,
+    val matchType: String,
+    val response: String,
+)
+
+data class ScheduledItem(
+    val id: Long,
+    val chatId: String,
+    val body: String,
+    val sendAt: Long,
+)
+
+class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", null, 5) {
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE chats (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL DEFAULT '',
+                is_group INTEGER NOT NULL DEFAULT 0,
+                last_message TEXT NOT NULL DEFAULT '',
+                last_timestamp INTEGER NOT NULL DEFAULT 0,
+                unread INTEGER NOT NULL DEFAULT 0,
+                ai_mode TEXT NOT NULL DEFAULT 'DEFAULT',
+                custom_prompt TEXT NOT NULL DEFAULT '',
+                known INTEGER NOT NULL DEFAULT 1,
+                labels TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                pinned INTEGER NOT NULL DEFAULT 0,
+                muted INTEGER NOT NULL DEFAULT 0,
+                lead_status TEXT NOT NULL DEFAULT 'NONE',
+                avatar_data TEXT NOT NULL DEFAULT ''
+            )""",
+        )
+        db.execSQL(
+            """CREATE TABLE messages (
+                id TEXT PRIMARY KEY NOT NULL,
+                chat_id TEXT NOT NULL,
+                body TEXT NOT NULL DEFAULT '',
+                sender TEXT NOT NULL DEFAULT '',
+                timestamp INTEGER NOT NULL DEFAULT 0,
+                from_me INTEGER NOT NULL DEFAULT 0,
+                type TEXT NOT NULL DEFAULT 'chat',
+                status TEXT NOT NULL DEFAULT '',
+                quoted_id TEXT NOT NULL DEFAULT '',
+                quoted_body TEXT NOT NULL DEFAULT '',
+                quoted_sender TEXT NOT NULL DEFAULT '',
+                reaction TEXT NOT NULL DEFAULT '',
+                media_desc TEXT NOT NULL DEFAULT ''
+            )""",
+        )
+        db.execSQL("CREATE INDEX messages_chat_time ON messages(chat_id, timestamp)")
+        db.execSQL(
+            """CREATE TABLE assistant (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                role TEXT NOT NULL,
+                body TEXT NOT NULL,
+                timestamp INTEGER NOT NULL
+            )""",
+        )
+        db.execSQL(
+            """CREATE TABLE quick_replies (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL DEFAULT '',
+                body TEXT NOT NULL DEFAULT '',
+                shortcut TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL DEFAULT 0
+            )""",
+        )
+        db.execSQL(
+            """CREATE TABLE rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                pattern TEXT NOT NULL,
+                match_type TEXT NOT NULL DEFAULT 'contains',
+                response TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_at INTEGER NOT NULL DEFAULT 0
+            )""",
+        )
+        db.execSQL(
+            """CREATE TABLE scheduled (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat_id TEXT NOT NULL,
+                body TEXT NOT NULL,
+                send_at INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at INTEGER NOT NULL DEFAULT 0
+            )""",
+        )
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            runCatching {
+                db.execSQL("ALTER TABLE chats ADD COLUMN labels TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE chats ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE chats ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE chats ADD COLUMN muted INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE chats ADD COLUMN lead_status TEXT NOT NULL DEFAULT 'NONE'")
+                db.execSQL("ALTER TABLE messages ADD COLUMN status TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE messages ADD COLUMN quoted_id TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE messages ADD COLUMN quoted_body TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE messages ADD COLUMN quoted_sender TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE messages ADD COLUMN reaction TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE messages ADD COLUMN media_desc TEXT NOT NULL DEFAULT ''")
+            }
+            runCatching {
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS quick_replies (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        title TEXT NOT NULL DEFAULT '',
+                        body TEXT NOT NULL DEFAULT '',
+                        shortcut TEXT NOT NULL DEFAULT '',
+                        created_at INTEGER NOT NULL DEFAULT 0
+                    )""",
+                )
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS rules (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        pattern TEXT NOT NULL,
+                        match_type TEXT NOT NULL DEFAULT 'contains',
+                        response TEXT NOT NULL,
+                        enabled INTEGER NOT NULL DEFAULT 1,
+                        created_at INTEGER NOT NULL DEFAULT 0
+                    )""",
+                )
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS scheduled (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        chat_id TEXT NOT NULL,
+                        body TEXT NOT NULL,
+                        send_at INTEGER NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'pending',
+                        created_at INTEGER NOT NULL DEFAULT 0
+                    )""",
+                )
+            }
+        }
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE chats ADD COLUMN avatar_data TEXT NOT NULL DEFAULT ''")
+        }
+        if (oldVersion < 4) {
+            db.execSQL("UPDATE messages SET body = '', type = 'image', media_desc = 'Photo attachment' WHERE length(body) > 1200 AND substr(body, 1, 4) = '/9j/'")
+            db.execSQL("UPDATE chats SET last_message = 'Photo attachment' WHERE length(last_message) > 1200 AND substr(last_message, 1, 4) = '/9j/'")
+        }
+        if (oldVersion < 5) {
+            db.execSQL("UPDATE messages SET body = '', type = 'image', media_desc = 'Photo attachment' WHERE length(body) > 40 AND substr(body, 1, 4) = '/9j/'")
+            db.execSQL("UPDATE chats SET last_message = 'Photo attachment' WHERE length(last_message) > 40 AND substr(last_message, 1, 4) = '/9j/'")
+        }
+    }
+
+    @Synchronized
+    fun isKnownChat(chatId: String): Boolean = readableDatabase.query(
+        "chats", arrayOf("known"), "id = ?", arrayOf(chatId),
+        null, null, null,
+    ).use { it.moveToFirst() && it.getInt(0) == 1 }
+
+    @Synchronized
+    fun chatMode(chatId: String): String = chatString(chatId, "ai_mode") ?: ReplyPolicy.DEFAULT
+
+    @Synchronized
+    fun chatPrompt(chatId: String): String = chatString(chatId, "custom_prompt").orEmpty()
+
+    @Synchronized
+    fun chatLeadStatus(chatId: String): String = chatString(chatId, "lead_status") ?: "NONE"
+
+    private fun chatString(chatId: String, column: String): String? = readableDatabase.query(
+        "chats", arrayOf(column), "id = ?", arrayOf(chatId), null, null, null,
+    ).use { if (it.moveToFirst()) it.getString(0) else null }
+
+    @Synchronized
+    fun upsertChat(
+        chatId: String,
+        name: String,
+        isGroup: Boolean,
+        lastMessage: String = "",
+        timestamp: Long = 0L,
+        unread: Int? = null,
+    ) {
+        val db = writableDatabase
+        val displayName = safeChatDisplayName(chatId, name)
+        val existingName = readableDatabase.query("chats", arrayOf("name"), "id = ?", arrayOf(chatId), null, null, null).use {
+            if (it.moveToFirst()) it.getString(0).orEmpty() else ""
+        }
+        val resolvedName = if (isGenericChatName(displayName) && !isGenericChatName(existingName)) existingName else displayName
+        val values = ContentValues().apply {
+            put("name", resolvedName)
+            put("is_group", if (isGroup) 1 else 0)
+            if (lastMessage.isNotEmpty()) put("last_message", lastMessage.take(8_000))
+            if (timestamp > 0) put("last_timestamp", timestamp)
+            unread?.let { put("unread", it.coerceAtLeast(0)) }
+            put("known", 1)
+        }
+        val updated = db.update("chats", values, "id = ?", arrayOf(chatId))
+        if (updated == 0) {
+            values.put("id", chatId)
+            db.insertWithOnConflict("chats", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+        }
+    }
+
+    @Synchronized
+    fun insertIncoming(
+        id: String,
+        chatId: String,
+        chatName: String,
+        body: String,
+        sender: String,
+        timestamp: Long,
+        isGroup: Boolean,
+        type: String,
+        quotedId: String = "",
+        quotedBody: String = "",
+        quotedSender: String = "",
+        mediaDesc: String = "",
+    ): Boolean = insertMessage(
+        id, chatId, chatName, body, sender, timestamp, false, isGroup, type, true,
+        "", quotedId, quotedBody, quotedSender, mediaDesc,
+    )
+
+    @Synchronized
+    fun insertSynced(
+        id: String,
+        chatId: String,
+        body: String,
+        sender: String,
+        timestamp: Long,
+        fromMe: Boolean,
+        isGroup: Boolean,
+        type: String,
+        status: String = "",
+        quotedId: String = "",
+        quotedBody: String = "",
+        quotedSender: String = "",
+        mediaDesc: String = "",
+    ): Boolean = insertMessage(
+        id, chatId, chatId.substringBefore('@'), body, sender, timestamp, fromMe, isGroup, type, false,
+        status, quotedId, quotedBody, quotedSender, mediaDesc,
+    )
+
+    @Synchronized
+    fun insertOutgoing(
+        id: String,
+        chatId: String,
+        body: String,
+        timestamp: Long = System.currentTimeMillis(),
+        status: String = "sent",
+        quotedId: String = "",
+        quotedBody: String = "",
+        quotedSender: String = "",
+        type: String = "chat",
+    ): Boolean = insertMessage(
+        id, chatId, chatId.substringBefore('@'), body, "Me", timestamp,
+        true, chatId.endsWith("@g.us"), type, false,
+        status, quotedId, quotedBody, quotedSender, "",
+    )
+
+    private fun insertMessage(
+        id: String,
+        chatId: String,
+        chatName: String,
+        body: String,
+        sender: String,
+        timestamp: Long,
+        fromMe: Boolean,
+        isGroup: Boolean,
+        type: String,
+        incrementUnread: Boolean,
+        status: String,
+        quotedId: String,
+        quotedBody: String,
+        quotedSender: String,
+        mediaDesc: String,
+    ): Boolean {
+        if (id.isBlank() || chatId.isBlank()) return false
+        val db = writableDatabase
+        db.beginTransaction()
+        return try {
+            val values = ContentValues().apply {
+                put("id", id)
+                put("chat_id", chatId)
+                put("body", body.take(64_000))
+                put("sender", sender.take(500))
+                put("timestamp", timestamp)
+                put("from_me", if (fromMe) 1 else 0)
+                put("type", type.take(40))
+                put("status", status.take(20))
+                put("quoted_id", quotedId.take(300))
+                put("quoted_body", quotedBody.take(8_000))
+                put("quoted_sender", quotedSender.take(300))
+                put("media_desc", mediaDesc.take(8_000))
+            }
+            val inserted = db.insertWithOnConflict(
+                "messages", null, values, SQLiteDatabase.CONFLICT_IGNORE,
+            ) != -1L
+            if (inserted) {
+                val existing = readableDatabase.query(
+                    "chats", arrayOf("id"), "id = ?", arrayOf(chatId), null, null, null,
+                ).use { it.moveToFirst() }
+                val chatValues = ContentValues().apply {
+                    val friendlyName = safeChatDisplayName(chatId, chatName)
+                    if (!existing || (friendlyName != "WhatsApp contact" && friendlyName.isNotBlank())) put("name", friendlyName)
+                    put("is_group", if (isGroup) 1 else 0)
+                    put("last_message", body.take(8_000).ifBlank { mediaLabel(type) })
+                    put("last_timestamp", timestamp)
+                    put("known", 1)
+                    if (!incrementUnread || fromMe) put("unread", 0)
+                }
+                if (existing) {
+                    if (incrementUnread && !fromMe) {
+                        db.execSQL("UPDATE chats SET unread = unread + 1 WHERE id = ?", arrayOf(chatId))
+                    }
+                    db.update("chats", chatValues, "id = ?", arrayOf(chatId))
+                } else {
+                    chatValues.put("id", chatId)
+                    chatValues.put("unread", if (incrementUnread && !fromMe) 1 else 0)
+                    db.insertWithOnConflict("chats", null, chatValues, SQLiteDatabase.CONFLICT_IGNORE)
+                }
+            }
+            db.setTransactionSuccessful()
+            inserted
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    @Synchronized
+    fun setChatMode(chatId: String, mode: String) {
+        ensureChat(chatId)
+        writableDatabase.execSQL(
+            "UPDATE chats SET ai_mode = ? WHERE id = ?",
+            arrayOf(if (mode in setOf("DEFAULT", "ALWAYS", "NEVER")) mode else "DEFAULT", chatId),
+        )
+    }
+
+    @Synchronized
+    fun setChatPrompt(chatId: String, prompt: String) {
+        ensureChat(chatId)
+        writableDatabase.execSQL(
+            "UPDATE chats SET custom_prompt = ? WHERE id = ?",
+            arrayOf(prompt.take(4_000), chatId),
+        )
+    }
+
+    @Synchronized
+    fun updateChatMeta(chatId: String, json: JSONObject) {
+        ensureChat(chatId)
+        val values = ContentValues()
+        if (json.has("labels")) {
+            val labels = when (val raw = json.opt("labels")) {
+                is JSONArray -> (0 until raw.length()).map { raw.optString(it).trim() }.filter { it.isNotEmpty() }
+                else -> json.optString("labels").split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            }.distinctBy { it.lowercase() }.take(12)
+            values.put("labels", labels.joinToString(", ").take(400))
+        }
+        if (json.has("notes")) values.put("notes", json.optString("notes").take(4_000))
+        if (json.has("pinned")) values.put("pinned", if (json.optBoolean("pinned")) 1 else 0)
+        if (json.has("muted")) values.put("muted", if (json.optBoolean("muted")) 1 else 0)
+        if (json.has("leadStatus")) {
+            val status = json.optString("leadStatus").uppercase()
+            values.put("lead_status", if (status in LEAD_STAGES) status else "NONE")
+        }
+        if (values.size() > 0) writableDatabase.update("chats", values, "id = ?", arrayOf(chatId))
+    }
+
+    @Synchronized
+    fun markRead(chatId: String) {
+        writableDatabase.execSQL("UPDATE chats SET unread = 0 WHERE id = ?", arrayOf(chatId))
+    }
+
+    private fun isGenericChatName(candidate: String): Boolean {
+        val value = candidate.trim()
+        return value.isBlank() || value.matches(Regex("^\\+?\\d{7,}$")) ||
+            value == "WhatsApp contact" || value == "WhatsApp group"
+    }
+
+    private fun safeChatDisplayName(chatId: String, candidate: String): String {
+        val value = candidate.trim()
+        val rawId = chatId.substringBefore('@')
+        if (value.isNotBlank() && value != rawId && !value.matches(Regex("^\\+?\\d{7,}$"))) return value
+        return when {
+            chatId.endsWith("@lid") -> "WhatsApp contact"
+            chatId.endsWith("@s.whatsapp.net") && rawId.matches(Regex("^\\d{7,15}$")) -> "+$rawId"
+            chatId.endsWith("@g.us") -> "WhatsApp group"
+            else -> "WhatsApp contact"
+        }
+    }
+
+    private fun ensureChat(chatId: String) {
+        if (chatId.isBlank()) return
+        writableDatabase.execSQL(
+            "INSERT OR IGNORE INTO chats(id, name, is_group, known) VALUES(?, ?, ?, 1)",
+            arrayOf(chatId, safeChatDisplayName(chatId, ""), if (chatId.endsWith("@g.us")) 1 else 0),
+        )
+    }
+
+    @Synchronized
+    fun updateChatAvatar(chatId: String, dataUrl: String): Boolean {
+        val safeImage = dataUrl.startsWith("data:image/jpeg;base64,") || dataUrl.startsWith("data:image/png;base64,") || dataUrl.startsWith("data:image/webp;base64,")
+        val safeWhatsAppUrl = dataUrl.startsWith("https://pps.whatsapp.net/") || dataUrl.startsWith("https://mmg.whatsapp.net/")
+        if (chatId.isBlank() || chatId.length > 300 || dataUrl.length > 600_000 || !(safeImage || safeWhatsAppUrl)) return false
+        ensureChat(chatId)
+        val values = ContentValues().apply { put("avatar_data", dataUrl) }
+        return writableDatabase.update("chats", values, "id = ?", arrayOf(chatId)) > 0
+    }
+
+    @Synchronized
+    fun chatsJson(): JSONArray {
+        val array = JSONArray()
+        readableDatabase.query(
+            "chats",
+            arrayOf(
+                "id", "name", "is_group", "last_message", "last_timestamp", "unread", "ai_mode", "custom_prompt",
+                "labels", "notes", "pinned", "muted", "lead_status", "avatar_data",
+            ),
+            null, null, null, null, "pinned DESC, last_timestamp DESC, name COLLATE NOCASE",
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                array.put(JSONObject().apply {
+                    put("id", cursor.getString(0))
+                    put("name", cursor.getString(1))
+                    put("isGroup", cursor.getInt(2) == 1)
+                    put("lastMessage", cursor.getString(3))
+                    put("timestamp", cursor.getLong(4))
+                    put("unread", cursor.getInt(5))
+                    put("aiMode", cursor.getString(6))
+                    put("customPrompt", cursor.getString(7))
+                    put("labels", cursor.getString(8))
+                    put("notes", cursor.getString(9))
+                    put("pinned", cursor.getInt(10) == 1)
+                    put("muted", cursor.getInt(11) == 1)
+                    put("leadStatus", cursor.getString(12).ifBlank { "NONE" })
+                    put("avatarData", cursor.getString(13).orEmpty())
+                })
+            }
+        }
+        return array
+    }
+
+    @Synchronized
+    fun messagesJson(chatId: String): JSONArray {
+        val array = JSONArray()
+        readableDatabase.query(
+            "messages",
+            arrayOf("id", "body", "sender", "timestamp", "from_me", "type", "status", "quoted_id", "quoted_body", "quoted_sender", "reaction", "media_desc"),
+            "chat_id = ?", arrayOf(chatId), null, null, "timestamp DESC", "220",
+        ).use { cursor ->
+            val rows = mutableListOf<JSONObject>()
+            while (cursor.moveToNext()) {
+                rows.add(JSONObject().apply {
+                    put("id", cursor.getString(0))
+                    put("body", cursor.getString(1))
+                    put("sender", cursor.getString(2))
+                    put("timestamp", cursor.getLong(3))
+                    put("fromMe", cursor.getInt(4) == 1)
+                    put("type", cursor.getString(5))
+                    put("status", cursor.getString(6))
+                    put("quotedId", cursor.getString(7))
+                    put("quotedBody", cursor.getString(8))
+                    put("quotedSender", cursor.getString(9))
+                    put("reaction", cursor.getString(10))
+                    put("mediaDesc", cursor.getString(11))
+                })
+            }
+            rows.asReversed().forEach(array::put)
+        }
+        return array
+    }
+
+    @Synchronized
+    fun archiveRows(): List<JSONObject> {
+        val rows = mutableListOf<JSONObject>()
+        readableDatabase.rawQuery("SELECT m.id,m.chat_id,COALESCE(c.name,m.chat_id),m.body,m.sender,m.timestamp,m.from_me,m.type,c.is_group FROM messages m LEFT JOIN chats c ON c.id=m.chat_id ORDER BY m.timestamp ASC", null).use { c ->
+            while (c.moveToNext()) {
+                val chatId = c.getString(1).orEmpty(); val type = c.getString(7).orEmpty()
+                rows.add(JSONObject().apply {
+                    put("id", c.getString(0)); put("chatId", chatId); put("chatName", c.getString(2))
+                    put("body", c.getString(3)); put("sender", c.getString(4)); put("timestamp", c.getLong(5))
+                    put("fromMe", c.getInt(6) == 1); put("type", type)
+                    put("kind", when { type.contains("channel", true) || chatId.endsWith("@newsletter") -> "channel"; c.getInt(8) == 1 -> "group"; else -> "personal" })
+                })
+            }
+        }
+        return rows
+    }
+
+    @Synchronized
+    fun recentMessages(chatId: String, limit: Int): List<StoredMessage> {
+        val result = mutableListOf<StoredMessage>()
+        readableDatabase.query(
+            "messages", arrayOf("body", "sender", "timestamp", "from_me", "type", "media_desc"),
+            "chat_id = ?", arrayOf(chatId), null, null, "timestamp DESC", limit.toString(),
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val body = cursor.getString(0).orEmpty()
+                val mediaDesc = cursor.getString(5).orEmpty()
+                if (body.isNotBlank() || mediaDesc.isNotBlank() || cursor.getString(4) in MEDIA_TYPES) {
+                    result.add(
+                        StoredMessage(
+                            body = body,
+                            sender = cursor.getString(1).orEmpty(),
+                            fromMe = cursor.getInt(3) == 1,
+                            timestamp = cursor.getLong(2),
+                            type = cursor.getString(4) ?: "chat",
+                            mediaDesc = mediaDesc,
+                        ),
+                    )
+                }
+            }
+        }
+        return result.asReversed()
+    }
+
+    @Synchronized
+    fun messageQuote(id: String): Pair<String, String>? {
+        if (id.isBlank()) return null
+        return readableDatabase.query(
+            "messages", arrayOf("sender", "body"), "id = ?", arrayOf(id), null, null, null,
+        ).use {
+            if (it.moveToFirst()) (it.getString(0).orEmpty() to it.getString(1).orEmpty()) else null
+        }
+    }
+
+    @Synchronized
+    fun updateMessageStatus(messageId: String, status: String): String? {
+        if (messageId.isBlank()) return null
+        val chatId = readableDatabase.query(
+            "messages", arrayOf("chat_id"), "id = ?", arrayOf(messageId), null, null, null,
+        ).use { if (it.moveToFirst()) it.getString(0) else null } ?: return null
+        writableDatabase.execSQL(
+            "UPDATE messages SET status = ? WHERE id = ?",
+            arrayOf(status.take(20), messageId),
+        )
+        return chatId
+    }
+
+    @Synchronized
+    fun updateMessageMedia(messageId: String, mediaDesc: String): String? {
+        if (messageId.isBlank()) return null
+        val chatId = readableDatabase.query(
+            "messages", arrayOf("chat_id"), "id = ?", arrayOf(messageId), null, null, null,
+        ).use { if (it.moveToFirst()) it.getString(0) else null } ?: return null
+        writableDatabase.execSQL(
+            "UPDATE messages SET media_desc = ? WHERE id = ?",
+            arrayOf(mediaDesc.take(8_000), messageId),
+        )
+        return chatId
+    }
+
+    @Synchronized
+    fun setReaction(chatId: String, messageId: String, emoji: String): Boolean {
+        ensureChat(chatId)
+        val updated = writableDatabase.update(
+            "messages",
+            ContentValues().apply { put("reaction", emoji.take(16)) },
+            "id = ?",
+            arrayOf(messageId),
+        )
+        return updated > 0
+    }
+
+    @Synchronized
+    fun chatName(chatId: String): String {
+        if (chatId.isBlank()) return ""
+        return readableDatabase.query(
+            "chats", arrayOf("name"), "id = ?", arrayOf(chatId), null, null, null,
+        ).use { if (it.moveToFirst()) it.getString(0).orEmpty() else chatId.substringBefore('@') }
+    }
+
+    @Synchronized
+    fun searchChatIds(query: String): Set<String> {
+        val clean = query.trim()
+        if (clean.length < 2) return emptySet()
+        val like = "%$clean%"
+        val result = mutableSetOf<String>()
+        readableDatabase.rawQuery(
+            "SELECT DISTINCT chat_id FROM messages WHERE body LIKE ? OR media_desc LIKE ? OR sender LIKE ? LIMIT 80",
+            arrayOf(like, like, like),
+        ).use { cursor ->
+            while (cursor.moveToNext()) result.add(cursor.getString(0))
+        }
+        return result
+    }
+
+    @Synchronized
+    fun addAssistant(role: String, body: String) {
+        writableDatabase.execSQL(
+            "INSERT INTO assistant(role, body, timestamp) VALUES(?, ?, ?)",
+            arrayOf(if (role == "user") "user" else "assistant", body.take(64_000), System.currentTimeMillis()),
+        )
+        writableDatabase.execSQL(
+            "DELETE FROM assistant WHERE id NOT IN (SELECT id FROM assistant ORDER BY id DESC LIMIT 100)",
+        )
+    }
+
+    @Synchronized
+    fun assistantJson(): JSONArray {
+        val array = JSONArray()
+        readableDatabase.query(
+            "assistant", arrayOf("role", "body", "timestamp"), null, null,
+            null, null, "id DESC", "80",
+        ).use { cursor ->
+            val rows = mutableListOf<JSONObject>()
+            while (cursor.moveToNext()) {
+                rows.add(JSONObject().apply {
+                    put("role", cursor.getString(0))
+                    put("body", cursor.getString(1))
+                    put("timestamp", cursor.getLong(2))
+                    put("fromMe", cursor.getString(0) == "user")
+                })
+            }
+            rows.asReversed().forEach(array::put)
+        }
+        return array
+    }
+
+    @Synchronized
+    fun recentAssistant(limit: Int): List<Pair<String, String>> {
+        val rows = mutableListOf<Pair<String, String>>()
+        readableDatabase.query(
+            "assistant", arrayOf("role", "body"), null, null,
+            null, null, "id DESC", limit.toString(),
+        ).use { cursor ->
+            while (cursor.moveToNext()) rows.add(cursor.getString(0) to cursor.getString(1))
+        }
+        return rows.asReversed()
+    }
+
+    // ---- Quick replies ----
+    @Synchronized
+    fun quickRepliesJson(): JSONArray {
+        val array = JSONArray()
+        readableDatabase.rawQuery(
+            "SELECT id, title, body, shortcut FROM quick_replies ORDER BY title COLLATE NOCASE LIMIT 100", null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                array.put(JSONObject().apply {
+                    put("id", cursor.getLong(0))
+                    put("title", cursor.getString(1))
+                    put("body", cursor.getString(2))
+                    put("shortcut", cursor.getString(3))
+                })
+            }
+        }
+        return array
+    }
+
+    @Synchronized
+    fun saveQuickReply(json: JSONObject): Long {
+        val title = json.optString("title").trim().take(80)
+        val body = json.optString("body").trim().take(4000)
+        val shortcut = json.optString("shortcut").trim().take(24)
+        if (body.isBlank()) return -1L
+        val id = json.optLong("id", 0L)
+        return if (id > 0) {
+            writableDatabase.execSQL(
+                "UPDATE quick_replies SET title = ?, body = ?, shortcut = ? WHERE id = ?",
+                arrayOf(title.ifBlank { body.take(36) }, body, shortcut, id),
+            )
+            id
+        } else {
+            val values = ContentValues().apply {
+                put("title", title.ifBlank { body.take(36) })
+                put("body", body)
+                put("shortcut", shortcut)
+                put("created_at", System.currentTimeMillis())
+            }
+            writableDatabase.insert("quick_replies", null, values)
+        }
+    }
+
+    @Synchronized
+    fun deleteQuickReply(id: Long) {
+        if (id > 0) writableDatabase.delete("quick_replies", "id = ?", arrayOf(id.toString()))
+    }
+
+    // ---- Keyword rules ----
+    @Synchronized
+    fun rulesJson(): JSONArray {
+        val array = JSONArray()
+        readableDatabase.rawQuery(
+            "SELECT id, pattern, match_type, response, enabled FROM rules ORDER BY id DESC LIMIT 100", null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                array.put(JSONObject().apply {
+                    put("id", cursor.getLong(0))
+                    put("pattern", cursor.getString(1))
+                    put("matchType", cursor.getString(2))
+                    put("response", cursor.getString(3))
+                    put("enabled", cursor.getInt(4) == 1)
+                })
+            }
+        }
+        return array
+    }
+
+    @Synchronized
+    fun activeRules(): List<KeywordRule> {
+        val rules = mutableListOf<KeywordRule>()
+        readableDatabase.rawQuery(
+            "SELECT id, pattern, match_type, response FROM rules WHERE enabled = 1 ORDER BY id ASC", null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                rules.add(KeywordRule(cursor.getLong(0), cursor.getString(1), cursor.getString(2), cursor.getString(3)))
+            }
+        }
+        return rules
+    }
+
+    @Synchronized
+    fun saveRule(json: JSONObject): Long {
+        val pattern = json.optString("pattern").trim().take(300)
+        val matchType = json.optString("matchType", "contains").lowercase()
+            .takeIf { it in setOf("contains", "exact", "prefix", "regex") } ?: "contains"
+        val response = json.optString("response").trim().take(3000)
+        val enabled = json.optBoolean("enabled", true)
+        if (pattern.isBlank() || response.isBlank()) return -1L
+        val id = json.optLong("id", 0L)
+        return if (id > 0) {
+            writableDatabase.execSQL(
+                "UPDATE rules SET pattern = ?, match_type = ?, response = ?, enabled = ? WHERE id = ?",
+                arrayOf(pattern, matchType, response, if (enabled) 1 else 0, id),
+            )
+            id
+        } else {
+            val values = ContentValues().apply {
+                put("pattern", pattern)
+                put("match_type", matchType)
+                put("response", response)
+                put("enabled", if (enabled) 1 else 0)
+                put("created_at", System.currentTimeMillis())
+            }
+            writableDatabase.insert("rules", null, values)
+        }
+    }
+
+    @Synchronized
+    fun deleteRule(id: Long) {
+        if (id > 0) writableDatabase.delete("rules", "id = ?", arrayOf(id.toString()))
+    }
+
+    // ---- Scheduled messages ----
+    @Synchronized
+    fun scheduledJson(): JSONArray {
+        val array = JSONArray()
+        readableDatabase.rawQuery(
+            """SELECT s.id, s.chat_id, COALESCE(c.name, s.chat_id), s.body, s.send_at, s.status
+               FROM scheduled s LEFT JOIN chats c ON c.id = s.chat_id
+               ORDER BY CASE WHEN s.status = 'pending' THEN 0 ELSE 1 END, s.send_at ASC LIMIT 100""",
+            null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                array.put(JSONObject().apply {
+                    put("id", cursor.getLong(0))
+                    put("chatId", cursor.getString(1))
+                    put("chatName", cursor.getString(2))
+                    put("body", cursor.getString(3))
+                    put("sendAt", cursor.getLong(4))
+                    put("status", cursor.getString(5))
+                })
+            }
+        }
+        return array
+    }
+
+    @Synchronized
+    fun addScheduled(chatId: String, body: String, sendAt: Long): Long {
+        if (chatId.isBlank() || body.isBlank() || sendAt <= 0) return -1L
+        ensureChat(chatId)
+        val values = ContentValues().apply {
+            put("chat_id", chatId)
+            put("body", body.trim().take(12_000))
+            put("send_at", sendAt)
+            put("status", "pending")
+            put("created_at", System.currentTimeMillis())
+        }
+        return writableDatabase.insert("scheduled", null, values)
+    }
+
+    @Synchronized
+    fun recoverInterruptedScheduled() {
+        writableDatabase.execSQL("UPDATE scheduled SET status = 'pending' WHERE status = 'sending'")
+    }
+
+    @Synchronized
+    fun dueScheduled(now: Long): List<ScheduledItem> {
+        val items = mutableListOf<ScheduledItem>()
+        readableDatabase.query(
+            "scheduled", arrayOf("id", "chat_id", "body", "send_at"),
+            "status = 'pending' AND send_at <= ?", arrayOf(now.toString()), null, null, "send_at ASC", "25",
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                items.add(ScheduledItem(cursor.getLong(0), cursor.getString(1), cursor.getString(2), cursor.getLong(3)))
+            }
+        }
+        return items
+    }
+
+    @Synchronized
+    fun markScheduled(id: Long, status: String) {
+        writableDatabase.execSQL(
+            "UPDATE scheduled SET status = ? WHERE id = ?",
+            arrayOf(status.take(20), id),
+        )
+    }
+
+    @Synchronized
+    fun deleteScheduled(id: Long) {
+        if (id > 0) writableDatabase.delete("scheduled", "id = ?", arrayOf(id.toString()))
+    }
+
+    @Synchronized
+    fun statsJson(): JSONObject {
+        var unread = 0
+        var aiChats = 0
+        var totalMessages = 0
+        var leads = 0
+        var pendingScheduled = 0
+        readableDatabase.rawQuery("SELECT COALESCE(SUM(unread), 0) FROM chats", null).use {
+            if (it.moveToFirst()) unread = it.getInt(0)
+        }
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM chats WHERE ai_mode = 'ALWAYS'", null).use {
+            if (it.moveToFirst()) aiChats = it.getInt(0)
+        }
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM messages", null).use {
+            if (it.moveToFirst()) totalMessages = it.getInt(0)
+        }
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM chats WHERE lead_status NOT IN ('', 'NONE')", null,
+        ).use {
+            if (it.moveToFirst()) leads = it.getInt(0)
+        }
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM scheduled WHERE status = 'pending'", null,
+        ).use {
+            if (it.moveToFirst()) pendingScheduled = it.getInt(0)
+        }
+        return JSONObject()
+            .put("unread", unread)
+            .put("selectedChats", aiChats)
+            .put("messages", totalMessages)
+            .put("leads", leads)
+            .put("scheduled", pendingScheduled)
+    }
+
+    @Synchronized
+    fun clearAssistant() {
+        writableDatabase.delete("assistant", null, null)
+    }
+
+    @Synchronized
+    fun clearHistory() {
+        writableDatabase.beginTransaction()
+        try {
+            writableDatabase.delete("messages", null, null)
+            writableDatabase.delete("assistant", null, null)
+            writableDatabase.execSQL("UPDATE chats SET last_message = '', last_timestamp = 0, unread = 0")
+            writableDatabase.setTransactionSuccessful()
+        } finally {
+            writableDatabase.endTransaction()
+        }
+    }
+
+    private fun mediaLabel(type: String): String = when (type) {
+        "image" -> "Photo"
+        "video" -> "Video"
+        "ptt", "audio" -> "Voice message"
+        "document" -> "Document"
+        "sticker" -> "Sticker"
+        else -> "New message"
+    }
+
+    private companion object {
+        val LEAD_STAGES = setOf("NONE", "NEW", "CONTACTED", "QUALIFIED", "PROPOSAL", "WON", "LOST")
+        val MEDIA_TYPES = setOf("image", "video", "ptt", "audio", "document", "sticker")
+    }
+}

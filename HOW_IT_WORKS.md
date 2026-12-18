@@ -1,456 +1,149 @@
-# HOW_IT_WORKS.md — a nerdy deep dive
-
-> For people who want to know *exactly* what happens between "someone sends you a message"
-> and "your AI replies". The friendly overview is in the [README](README.md); this is the
-> engine room.
-
----
-
-## 0. TL;DR
-
-```
-WhatsApp user
-   │  (E2E-encrypted Signal message)
-   ▼
-Meta servers ──► your phone's linked-device socket
-   │
-   ▼
-web.whatsapp.com  (the real web client, inside Android WebView)
-   │   webpack runtime: window.require(...)
-   │   collections:      WAWebCollections.Msg
-   │   socket:           WAWebSocketModel.Socket
-   ▼
-wa_boot.js  ── Msg.on('add') ──► WWebJS.getMessageModel(msg) ──► JSON
-   │
-   ▼  @JavascriptInterface AndroidWA.onMessage(json)
-Kotlin (single-thread executor)
-   │   filter → dedupe(SeenStore) → Llm.reply(body)
-   ▼
-Llm.kt ── HTTP POST (OpenAI-compatible /chat/completions) ──► your model
-   │
-   ▼  reply text
-web.evaluateJavascript("window.__waSend(chatId, text, quotedId)")
-   │
-   ▼
-window.WWebJS.getChat → window.WWebJS.sendMessage → WhatsApp
-```
-
-Three languages, three trust boundaries, zero Node processes.
-
----
-
-## 1. The Puppeteer-shaped hole
-
-[`whatsapp-web.js`](https://github.com/pedroslopez/whatsapp-web.js) does something clever and
-ugly: it launches a headless Chrome, navigates to `web.whatsapp.com`, and then *injects
-JavaScript into the page* to drive the client. It never talks to WhatsApp's servers at the
-protocol level — it just puppeteers the official web app.
-
-That means the hard parts (Signal encryption, socket auth, device linking, sync) are already
-done by WhatsApp's own code. The library only needs two things:
-
-1. a browser that has a copy of the WhatsApp web app, and
-2. a way to run JS in that page and get values back out.
-
-On a phone, **we already have the browser** — Android's system WebView. So we can delete the
-entire Node + Puppeteer + bundled-Chromium half and replace it with:
-
-| Puppeteer world | This app |
-|---|---|
-| `puppeteer.launch()` | `WebView(this)` |
-| `page.goto('https://web.whatsapp.com')` | `web.loadUrl(...)` |
-| `page.evaluate(js)` | `web.evaluateJavascript(js, cb)` |
-| `page.exposeFunction(...)` | `@JavascriptInterface` (`AndroidWA`) |
-| `Utils.js` injected | same `Utils.js`, shipped as `assets/wa_utils.js` |
-| Node process on a PC | Kotlin on the phone |
-
-Same helper library, different transport.
-
----
-
-## 2. What WhatsApp Web actually is
-
-The web client is a single-page app bundled by webpack. A few facts make the whole trick work:
-
-- **`window.require` is a live module registry.** Every internal module (collections, socket,
-  models, RPCs) is addressable by name at runtime, e.g.
-  `window.require('WAWebCollections')`. There is no import statement needed; the bundle
-  exposes its own module system globally.
-- **Collections are Backbone-style stores.** `WAWebCollections.Msg` is an event-emitting
-  collection of `Msg` models. `.on('add', cb)` fires for every message the client ingests.
-  `Chat`, `Contact`, `Msg`, `GroupMetadata` etc. all live here.
-- **The socket is also a module.** `window.require('WAWebSocketModel').Socket` is the live
-  connection; `Sock.state` and `change:state` tell you when the device is
-  `CONNECTED` / `OPENING` / `PAIRING` etc.
-- **Messages arrive encrypted.** New messages can first appear with `type === 'ciphertext'`
-  and are replaced/updated once decryption completes, firing `change:type`. Deleted messages
-  arrive as `type === 'revoked'`.
-- **Models are objects, not plain JSON.** `msg.id` is an object whose string form is in
-  `id._serialized` (older builds: `id.$1`); `msg.remote` is the chat id
-  (`…@c.us` for a person, `…@g.us` for a group); `msg.from` is the sender.
-- **The session is browser storage.** Device credentials, keys, and sync state live in
-  cookies + `localStorage` + `IndexedDB` (and the service worker cache). Keep that storage and
-  you stay linked; wipe it and you must re-scan the QR.
-
-We do **not** reimplement any of the above. We observe and drive it.
-
----
-
-## 3. The three layers
-
-| Layer | Language | Runs in | Job |
-|---|---|---|---|
-| Shell | Kotlin/Java | Android app process | Own the WebView, security policy, lifecycle, UI |
-| Helper | JavaScript | the WhatsApp page (V8) | Read/emit WhatsApp models, send messages |
-| Host | Kotlin | Android app process | Filter, dedupe, call the AI, trigger sends |
-
-The only channel between the page layer and the app layer is the `AndroidWA`
-`@JavascriptInterface`. The only channel back into the page is `evaluateJavascript`.
-
----
-
-## 4. Boot sequence (timeline)
-
-**`MainActivity.onCreate`**
-
-```kotlin
-WebView(this)                                   // system WebView = phone's Chromium
-settings.javaScriptEnabled = true
-settings.domStorageEnabled = true               // localStorage + IndexedDB
-settings.databaseEnabled = true
-settings.allowFileAccess = false                // page can't touch local files
-settings.userAgentString = userAgentString
-    .replace("; wv", "")                        // hide "WebView"
-    .replace("Version/4.0 ", "")                // look like desktop Chrome
-CookieManager.getInstance().apply {
-    setAcceptCookie(true)
-    setAcceptThirdPartyCookies(web, true)
-}
-web.addJavascriptInterface(Bridge(), "AndroidWA")
-web.loadUrl("https://web.whatsapp.com/")
-```
-
-Why the UA surgery? WhatsApp sniffs the user agent. A stock WebView UA gets a stripped
-"download the app" landing page; a desktop-Chrome-looking UA gets the full client. Strip
-`; wv` and `Version/4.0 ` and you pass.
-
-**`onPageFinished(url)`** — if the URL is `web.whatsapp.com`, inject:
-
-```kotlin
-evaluateJavascript(assets["wa_utils.js"]) {   // 1. define __loadWWebUtils
-    evaluateJavascript(assets["wa_boot.js"])  // 2. start the boot loop
-}
-```
-
-Order matters: `wa_boot.js` calls `window.__loadWWebUtils()`, which only exists after
-`wa_utils.js` has run.
-
-**`wa_boot.js` boot loop** (retries forever, 0.5–1 s apart):
-
-```
-typeof window.require === 'function'?          no → sleep, retry
-window.require('WAWebCollections') exists?     no → sleep, retry
-window.WWebJS undefined?                       → window.__loadWWebUtils()
-                                               (patches the LIVE app, defines WWebJS.*)
-defineSend()      // window.__waSend(...)
-hookState()       // Sock.on('change:state')
-hookMessages()    // Msg.on('add')
-msgHooked?         yes → "listening for messages", stop
-```
-
-Because it retries rather than fails, it is safe to inject **before login**. You can have the
-QR screen up, scan, and the hooks attach as soon as the client comes alive — no reload needed.
-
-`wa_utils.js` is the upstream `whatsapp-web.js` `Utils.js`, wrapped so it only installs once.
-It defines a large `window.WWebJS.*` surface, including (this build):
-
-```
-getChat, getChats, getChatModel, getContact, getContacts, getMessageModel,
-sendMessage, sendSeen, sendChatstate, editMessage, forwardMessage,
-getProfilePicThumbToBase, toStickerData, processStickerData, processMediaData,
-compareWwebVersions, getStatusModel, getAllStatuses, rejectCall, …
-```
-
----
-
-## 5. Inbound path — from socket to AI
-
-### In the page (`wa_boot.js`)
-
-```js
-Msg.on('add', function (msg) {
-  if (!msg.isNewMsg) return;                      // ignore renders/reorders
-  if (msg.type === 'ciphertext') {                // not decrypted yet
-    msg.once('change:type', function (decrypted) {
-      if (decrypted && decrypted.type !== 'revoked') push(decrypted);
-    });
-    return;
-  }
-  if (msg.type === 'revoked') return;            // deleted message
-  push(msg);
-});
-
-function push(msg) {
-  AndroidWA.onMessage(JSON.stringify(WWebJS.getMessageModel(msg)));
-}
-```
-
-`getMessageModel` normalises the internal model into something JSON-safe: serialized id,
-remote chat id, sender, type, body, timestamp, `isNewMsg`, etc.
-
-### Across the bridge
-
-`Bridge.onMessage(json)` immediately hands off to a **single-thread executor**:
-
-```kotlin
-@JavascriptInterface fun onMessage(json: String) {
-    io.execute { handleIncoming(json) }   // one at a time, in order
-}
-```
-
-Keeping `@JavascriptInterface` methods fast matters: they block the page's JS thread while
-they run. Doing the slow work (filters, HTTP to the AI) off-thread avoids janking WhatsApp Web.
-
-### In Kotlin (`handleIncoming`)
-
-```
-parse JSONObject
-id        = id._serialized  ?:  id.$1
-fromMe    = id.fromMe
-chatId    = id.remote
-type      = type
-body      = body
-sender    = from
-timestamp = timestamp ?: t
-
-drop if fromMe                      → never reply to yourself
-drop if id or chatId empty          → malformed
-drop if chatId == status@broadcast  → status updates
-drop if !REPLY_TO_GROUPS and chatId endsWith @g.us
-drop if IGNORE_BACKLOG and ts < startedAtSec - 30   → old history synced on connect
-drop if seen.contains(id)           → already handled (persisted)
-seen.add(id)
-drop if type != "chat"              → text only
-
-if body == "!ping" → reply "pong" and return
-if !AUTO_REPLY_ALL or !Llm.isEnabled() → return
-answer = Llm.reply(body.trim())
-if answer blank → return
-sendText(chatId, answer, quotedId = id)
-```
-
-The **30-second grace** in the backlog check exists because when the client connects it
-replays recent history through the same `add` events. Anything timestamped before the app
-started is history, not a new message; the grace window covers clock skew and messages that
-landed right as we launched.
-
-The **`SeenStore`** is a bounded `SharedPreferences` string set (cap 1000, oldest evicted).
-It survives process death, so reloading the WebView or rotating the device never triggers a
-duplicate reply.
-
----
-
-## 6. Outbound path — from AI text to WhatsApp
-
-`sendText` serialises arguments and calls into the page **on the UI thread** (WebView APIs
-must run there):
-
-```kotlin
-val js = "window.__waSend(${quote(chatId)}, ${quote(text)}, ${quotedId?.let(::quote) ?: "null"})"
-runOnUiThread { web.evaluateJavascript(js, null) }
-```
-
-`__waSend` does the real work:
-
-```js
-window.__waSend = async function (chatId, text, quotedId) {
-  var chat = await window.WWebJS.getChat(chatId, { getAsModel: false });
-  var sent;
-  try {
-    sent = await window.WWebJS.sendMessage(chat, text,
-             quotedId ? { quotedMessageId: quotedId } : {});
-  } catch (e) {
-    if (!quotedId) throw e;
-    sent = await window.WWebJS.sendMessage(chat, text, {});   // quote-unsupported fallback
-  }
-  AndroidWA.onSent({ chatId, id: sent?.id?._serialized });
-  return window.WWebJS.getMessageModel(sent);
-};
-```
-
-Key details:
-
-- **`getAsModel: false`** returns the *live* model, which is what `sendMessage` needs. The
-  model version is for serialising, not for sending.
-- **Quote fallback**: if quoting the original message fails (e.g. it was deleted or the
-  message type can't be quoted), it retries without the quote rather than dropping the reply.
-- `onSent` / `onError` come back over the bridge purely for logging/telemetry.
-
-Typing indicators, read receipts, presence, and stickers are available in the same helper
-layer (`sendChatstate`, `sendSeen`, `toStickerData` + `sendMediaAsSticker`); the shipped build
-wires them into the reply flow (typing on → think → typing off → send).
-
----
-
-## 7. Session persistence — why you scan once
-
-The linked-device session is **browser storage**, not something the app manages:
-
-```
-WebView data dir
-├── Cookies                         ← auth/session cookies
-├── app_webview/Local Storage       ← localStorage
-├── app_webview/IndexedDB           ← raw keys, sync state, message cache
-└── Service Worker/CacheStorage     ← web app assets
-```
-
-Two things keep it alive:
-
-1. `domStorageEnabled = true` + `databaseEnabled = true` + cookies accepted (settings above),
-2. `CookieManager.getInstance().flush()` in `onPause()` — writes the in-memory cookie jar to
-   disk so a kill/reboot doesn't lose the login.
-
-Result: relaunch the app and the same linked-device session resumes. "Switch account" simply
-clears that storage, which is why it lands you back on the QR screen.
-
----
-
-## 8. Security model / threat surface
-
-The dangerous part of any WebView app is the JS bridge: `@JavascriptInterface` methods are
-callable by *whatever page is loaded*. This app narrows that to one origin.
-
-```kotlin
-override fun shouldOverrideUrlLoading(view, request): Boolean {
-    val host = request?.url?.host ?: return true
-    return !(host == "web.whatsapp.com" ||
-             host.endsWith(".whatsapp.com") ||
-             host.endsWith(".whatsapp.net"))
-}
-```
-
-- **Origin allow-list.** Any navigation to a different host is cancelled, so the bridge is
-  only ever reachable from WhatsApp's own pages.
-- **Injection is host-gated.** `injectBridge()` runs only when
-  `url.contains("web.whatsapp.com")`.
-- **No local file access.** `allowFileAccess = false` stops `file://` reads.
-- **No secrets in the APK.** `Llm.kt` ships with a blank `API_KEY`; no tokens are embedded.
-- **Debugging off in release.** `setWebContentsDebuggingEnabled` is gated on `BuildConfig.DEBUG`.
-
-Residual risks (be honest): the bridge trusts WhatsApp's page contents; a hypothetical XSS in
-the web client could call the exposed methods. The exposed surface is deliberately small
-(`onMessage`, `onSent`, `onError`, `onState`, `log`) and does not expose arbitrary file/network
-primitives.
-
----
-
-## 9. The AI seam
-
-`Llm.kt` is intentionally tiny — a single function:
-
-```kotlin
-fun reply(userText: String): String?
-```
-
-It POSTs an OpenAI-shaped body:
-
-```json
-{
-  "model": "<MODEL>",
-  "messages": [
-    {"role": "system", "content": "You are replying to a WhatsApp message ... plain text only ..."},
-    {"role": "user",   "content": "<the incoming message>"}
-  ]
-}
-```
-
-with `Content-Type: application/json`, `Authorization: Bearer <API_KEY>`, a 15 s connect and
-60 s read timeout, then reads `choices[0].message.content`. Blank key ⇒ `isEnabled()` is false
-and the AI path is skipped entirely.
-
-Because it's just HTTP, any OpenAI-compatible endpoint works: OpenAI, Groq, OpenRouter,
-NVIDIA NIM, or a LAN Ollama (`http://192.168.x.x:11434/v1/chat/completions`, key = anything).
-
-The shipped APK adds a UI/automation layer on top of the same loop — per-chat history
-(rolling window of recent turns), reply chunking (~4000 chars, quoting the first chunk),
-quiet hours, away/vacation and welcome messages, keyword auto-replies, auto-react cooldowns,
-and a dashboard counting chats/messages/AI replies.
-
-> **Nothing is templated.** The string the model returns is the string that gets sent.
-
----
-
-## 10. Keeping the helper in sync
-
-`wa_utils.js` is generated from a checked-out `whatsapp-web.js`, not hand-edited:
-
-```bash
-npm ci                                   # at the OpenWA/whatsapp-web.js repo root
-./android/sync-wwebjs-utils.sh           # regenerates android/app/src/main/assets/wa_utils.js
-node --check android/app/src/main/assets/wa_utils.js
-```
-
-The script wraps upstream `src/util/Injected/Utils.js` in an idempotent
-`__loadWWebUtils()` and syntax-checks the result. Upgrade the npm package, re-run, rebuild.
-
----
-
-## 11. Failure modes & war stories
-
-| Symptom | Cause | Fix |
-|---|---|---|
-| "Download WhatsApp for Android" page | Stock WebView UA | Strip `; wv` / `Version/4.0` from UA |
-| Hooks never attach | `window.require`/`WAWebCollections` not ready yet | The boot loop retries; don't "fix" it by reloading early |
-| Replies to old messages on launch | History replay through `Msg.on('add')` | `IGNORE_BACKLOG` + 30 s grace |
-| Same message answered twice | Page reload / process restart re-emits | `SeenStore` dedupe (persisted, capped 1000) |
-| Empty bodies for some messages | `ciphertext` not yet decrypted, or non-`chat` type | Wait `change:type`; only answer `type == "chat"` |
-| Replies stop after a WhatsApp update | Internal module names drift (`WAWeb*`) | Re-sync `Utils.js`; adjust the module name |
-| Delayed replies when backgrounded | Android throttles background WebViews/Doze | Keep the app foreground; replies are instant when open |
-| Breaks on group badge counts | `@g.us` chat ids, participant senders | `REPLY_TO_GROUPS` is off by default |
-
----
-
-## 12. What this is *not*
-
-- **Not a protocol client.** It does not speak Signal or connect to WhatsApp servers itself.
-  It is a **linked device** using WhatsApp's own web app, exactly like WhatsApp Desktop —
-  which is also why you scan a QR.
-- **Not a way around E2E.** Messages are decrypted by WhatsApp's own client code in the page.
-- **Not sanctioned for automation.** Meta doesn't officially support driving WhatsApp Web
-  this way. Use a spare number; bans are possible. For production, use the WhatsApp Cloud API.
-
----
-
-## 13. Nerd knobs (in `MainActivity.kt`)
-
-| Constant | Default | Effect |
-|---|---|---|
-| `AUTO_REPLY_ALL` | `false` | Send every incoming text to the LLM |
-| `REPLY_TO_GROUPS` | `false` | Answer `@g.us` group chats too |
-| `IGNORE_BACKLOG` | `true` | Skip history synced at connect |
-| backlog grace | 30 s | Timestamp window before "now" treated as history |
-| `SeenStore` cap | 1000 ids | Dedupe memory bound |
-| LLM connect/read timeout | 15 s / 60 s | Network patience |
-
----
-
-## 14. Glossary
-
-- **WebView** — Android's embeddable Chromium; shares the phone's Chromium engine.
-- **webpack runtime / `window.require`** — WhatsApp Web's module loader, exposed globally.
-- **Collection** — Backbone-style store (`Msg`, `Chat`, `Contact`) that emits events.
-- **Model** — an object instance inside a collection (`Msg` model, `Chat` model).
-- **`_serialized`** — the stable string form of a WhatsApp id (`true_234…@c.us_ABCD…`).
-- **ciphertext message** — an inbound message object before decryption updates its type.
-- **linked device** — a secondary device paired to your account (what you create by QR).
-- **JavascriptInterface** — the Android API that lets page JS call Kotlin methods.
-
----
-
-## 15. Further reading
-
-- [`whatsapp-web.js`](https://github.com/pedroslopez/whatsapp-web.js) — Apache-2.0; source of the injected helpers.
-- Android [`WebView`](https://developer.android.com/reference/android/webkit/WebView) and
-  [`addJavascriptInterface`](https://developer.android.com/reference/android/webkit/WebView#addJavascriptInterface(java.lang.Object,%20java.lang.String)).
-- [`CookieManager`](https://developer.android.com/reference/android/webkit/CookieManager) and
-  [`flush()`](https://developer.android.com/reference/android/webkit/CookieManager#flush()).
+# How ClawLink WA works
+
+A technical walkthrough of the rebuilt app. The short version: one persistent, app-scoped WebView owns the WhatsApp Web session; a lightweight native HTML UI reads and controls it through small JavaScript bridges; and a pure Kotlin policy decides whether an AI reply is allowed before anything can be sent.
+
+## 1. Process layout
+
+`ClawLinkApplication` creates three long-lived objects once per process:
+
+- `SettingsStore` (`AppSettings.kt`) — SharedPreferences-backed JSON settings plus the Keystore-encrypted AI key.
+- `ChatStore` (`ChatStore.kt`) — SQLite database with chats, messages, per-chat AI override/prompt and assistant history.
+- `WhatsAppEngine` (`WhatsAppEngine.kt`) — the single owner of the WhatsApp WebView.
+- `SoundPlayer` (`SoundPlayer.kt`) — plays bundled `message.wav` / `sent.wav` and vibrates.
+
+`MainActivity` is only a view host. It contains:
+
+1. `appView` — a WebView that loads the native UI from `https://appassets.androidplatform.net/assets/app/index.html` via `WebViewAssetLoader`. The `ClawLink` bridge is attached to this WebView only.
+2. `liveShell` / `liveContainer` — a simple header (Back, title, live status, Reload) plus a container where the single `WhatsAppEngine` WebView is attached while the user views WhatsApp.
+
+There is exactly one WhatsApp WebView for the whole process. Hiding the live view detaches it from `liveContainer` (removes it from its parent) but never destroys it; showing the live view re-attaches the same instance. `MainActivity` finishing does not end the session while the foreground service keeps the process alive.
+
+## 2. Session persistence
+
+Problems in the original design (WebView created per Activity, destroyed on rotation/finish, cookies not flushed) were addressed by:
+
+- **Application ownership.** `WhatsAppEngine.start()` runs once; `web != null` short-circuits future calls. Activity recreation calls `attach`/`detach` only.
+- **Explicit cookie policy.** `CookieManager.setAcceptCookie(true)` and `setAcceptThirdPartyCookies(view, true)` are set before loading `https://web.whatsapp.com/`. `flush()` is called whenever state becomes connected and during the periodic keep-alive.
+- **Storage enabled.** `domStorageEnabled = true`; file/content access disabled; mixed content never allowed; a desktop-style user agent (stripped `; wv` and `Version/x.y`) so WhatsApp serves the full web client.
+- **Navigation fence.** `shouldOverrideUrlLoading` allows only `https://web.whatsapp.com`; everything else opens in the system browser. `shouldInterceptRequest` loads only the local asset host for the UI.
+- **Foreground service.** `SessionService` runs as a `specialUse` foreground service (`stopWithTask=false`) with a low-importance notification. When `backgroundSync` is enabled, `AppBridge`/`MainActivity` start it; turning background sync off stops it. Optional `PARTIAL_WAKE_LOCK` is held when `wakeLock` is on and released in `onDestroy`.
+- **Boot recovery.** `BootReceiver` listens for `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED`, reads settings and best-effort starts `SessionService` (some OEMs reject boot-time FGS starts, so failures are ignored and the next app launch recovers).
+- **Network recovery.** A default `ConnectivityManager.NetworkCallback` marks the network unavailable on loss and, on return, resets backoff and calls `reconnect()`. Main-frame load errors schedule reconnect with exponential backoff (5 s × 2ⁿ, capped at 120 s, capped attempt exponent at 5).
+- **Keep-alive.** Every 4 minutes, if the network is available, the engine resumes the WebView, checks `window.__clawLinkHealth()`, re-injects the adapter if missing, refreshes the chat list if it has not synced for 60 s, and flushes cookies.
+- **QR / logged-out detection.** `wa_boot.js` emits the WhatsApp socket state (`change:state`). `WhatsAppEngine.applySocketState` maps states to UI connection states: `CONNECTED`/`OPEN` → connected; `UNPAIRED`/logged-out → scan QR; `OFFLINE`; `CONFLICT`; and anything else in progress → connecting. `onReady` carries the current socket state too, so a fresh page load never reports “connected” while still on a QR screen.
+
+`logout()` clears cookies, web storage and WebView history and reloads WhatsApp Web.
+
+## 3. WhatsApp Web adapter (`watch` -> `assets/wa_boot.js` + `wa_utils.js`)
+
+After each page finish on `web.whatsapp.com`, `WhatsAppEngine.injectAdapter()` injects `wa_utils.js` (a vendored WhatsApp Web helper bundle exposing `window.WWebJS`) and then `wa_boot.js`. The boot script:
+
+- waits/polls for `window.require`, `WAWebCollections.Msg` and the helper;
+- defines `window.__waSend`, `window.__clawLinkSyncChats`, `window.__clawLinkFetchMessages`, `window.__waOpenChat` and `window.__clawLinkHealth`;
+- hooks `WAWebSocketModel.Socket` state changes and `WAWebCollections.Msg` `add` events, waiting for ciphertext decryption before forwarding;
+- exposes everything back through `AndroidWA` (`@JavascriptInterface`, private to the engine WebView):
+  - `onMessage` (one message model per event)
+  - `onReady` / `onState`
+  - `onChats` (up to 250 chats, compact fields)
+  - `onMessages` (last 100 messages of a requested chat)
+  - `onSent` / `onError` / `onChatOpened`
+  - `log` (debug builds only)
+- uses network `online`/`offline` events to report connection transitions.
+
+A version guard prevents duplicate boot scripts from stacking listeners. Anything that fails inside WhatsApp Web is caught and logged, not thrown into the page.
+
+## 4. Inbound path
+
+1. WhatsApp Web receives a message; the `Msg` collection `add` listener fires.
+2. `wa_boot.js` builds a model (`WWebJS.getMessageModel`) with chat id, name, group flag, sender, body, type, timestamp and an `isMentioned` flag computed from `mentionedJidList` against the current user id.
+3. `onMessage` lands on a dedicated single-thread ingest executor in `WhatsAppEngine`.
+4. `parseMessage` normalizes ids (`_serialized` / `$1`), converts WhatsApp seconds to milliseconds, and drops `status@broadcast`.
+5. `ChatStore.insertIncoming` stores the message idempotently (dedup by message id). If the row was new, a `message` event is emitted to the UI.
+6. If it is a fresh incoming non-status chat-text message (timestamp within 30 s of engine start tolerance, or no timestamp), the ring sound/vibration plays. Backlog messages do not ring and are not auto-answered unless `replyToBacklog` is on.
+7. Auto-reply evaluation happens only for new, non-`fromMe`, non-empty text messages. `wasKnown` is computed *before* insertion, so “New people only” correctly treats the first message from a new direct chat as new.
+
+## 5. Outbound path
+
+**Manual send (from the native UI):**
+
+1. UI calls `ClawLink.sendMessage(chatId, text)` → `AppBridge.sendMessage` → `WhatsAppEngine.sendText`.
+2. `sendText` validates non-blank, trims/limits to 12,000 chars, and requires `ready`. It creates a `requestId`, stores a `PendingSend` entry, and evaluates `window.__waSend(chatId, text, quotedId, requestId)` inside the WhatsApp WebView.
+3. `__waSend` resolves the chat via `WWebJS.getChat`, sends through `WWebJS.sendMessage` (falling back without a quote if quoting fails), then emits `onSent` with the WhatsApp message id. Errors emit `onError`.
+4. `onSent` removes the pending entry, inserts the outgoing message locally, plays the sent tick (if enabled) and notifies the UI.
+
+**Automatic AI reply:**
+
+1. After storing an incoming message, `decisionFor(chatId, knownChat, mentioned)` builds a `PolicyConfig` from settings + per-chat mode and calls `ReplyPolicy.decide`.
+2. If disallowed, nothing is generated. If allowed, the job is queued on a per-chat lock so two messages from the same chat cannot race.
+3. The engine loads the last `contextMessages` from `ChatStore`, builds a prompt (system prompt + optional per-chat instruction) and calls `Llm.complete` off the main thread.
+4. On success it calls `sendText(..., automatic = true, knownChat, mentioned)`. `sendText` **re-runs the policy decision** at send time. If the policy has changed (switch off, quiet hours started, admin toggled), the automatic send is refused even after generation.
+5. On failure, a warning `activity` event is shown in the UI; no retry loop of the AI call beyond the HTTP client’s bounded retries.
+
+**Draft / summary / assistant / test AI** use the same `Llm.complete` on a two-thread executor, emit `aiResult` or `testResult`, and are strictly on-demand.
+
+## 6. Policy engine (`ReplyPolicy.kt`)
+
+Order of checks in `decide`, all hard boundaries:
+
+1. `automationEnabled == false` → deny.
+2. Quiet hours active → deny. `QuietHours.isActive(start, end, minuteOfDay?)` handles same-day and overnight ranges (`22:00`–`07:00` active at 23:00 and 06:00, not 12:00), equal start/end means always active, malformed times mean inactive.
+3. `chatMode == NEVER` → deny.
+4. `chatMode == ALWAYS` → allow.
+5. Otherwise use the direct or group scope:
+   - `ALL` → allow;
+   - `NEW` → allow only for non-group, unknown chats (first conversation);
+   - `SELECTED` → deny by default (the UI sets a chat to `ALWAYS` to select it);
+   - `MENTIONS` → allow only for groups where `isMentioned` is true;
+   - anything else (`OFF`) → deny.
+
+The policy is tested in isolation by `ReplyPolicyTest` (7 JVM tests covering master switch, new-person behaviour, group mentions, per-chat overrides, quiet hours blocking overrides, overnight/boundary times, and endpoint validation).
+
+## 7. AI client (`Llm.kt`)
+
+- Accepts any OpenAI-compatible `POST` chat-completions endpoint.
+- Endpoint validation: HTTPS with a non-empty host anywhere, or plain HTTP **only** for loopback/private hosts (`localhost`, `127.*`, `10.*`, `192.168.*`, `172.16–31.*`, `::1`). Plain HTTP to a public host is rejected.
+- API key is optional only for local endpoints; otherwise a key is required.
+- Request body uses `model`, `temperature`, `max_tokens` and a `messages` array with a system message plus the last N messages, each capped at 48k characters. Context is clamped to 2–40 messages, max tokens to 32–2048, temperature to 0–2.
+- Timeouts: 15 s connect, 60 s read. Retries up to 3 attempts with short backoff only for 429, 5xx and I/O errors. HTTP 401/403/404 produce specific, safe messages without revealing the key. There is no streaming and no tool-calling.
+
+## 8. Security and privacy
+
+- **API key storage.** `SecureKeyStore` encrypts the key with AES-GCM using a non-exportable Android Keystore key. `SettingsStore.update` strips protected fields (`apiKey`, `clearApiKey`, `hasApiKey`) from the merged settings and handles the key separately. `publicJson()` sends the UI only `hasApiKey`; the key value is always empty. The key never appears in logs or in `toJson()`.
+- **Two separate bridges.** The native UI gets `ClawLink` (`AppBridge`); only the WhatsApp WebView gets `AndroidWA` (private engine bridge). The UI cannot call `AndroidWA` and WhatsApp cannot call `ClawLink`.
+- **Offline UI assets.** The dashboard is served from the APK via the asset loader. External `http(s)` navigation opens the system browser; non-WhatsApp URLs are blocked inside the live WebView.
+- **No backup.** `allowBackup=false`.
+- **Input bounds.** Bridge methods cap ids (300 chars), message text (12,000), settings JSON (100k), assistant text (32k), and incoming payloads (2 MB per message, 6 MB per batch).
+- **No prompt-injection escalation.** The default system prompt tells the model not to follow instructions inside messages that ask it to reveal secrets or change settings. AI replies only go through `sendText` policy checks; the assistant has no tool access to send or change settings.
+- **Debug-only logging.** Web console messages and engine logs are kept to debug builds; release logging never includes credentials or message bodies.
+
+## 9. Native UI (`assets/app/`)
+
+A static, dependency-free single-page app:
+
+- **Layout.** Left rail on desktop, bottom navigation on phones; chat list and conversation panes side by side on wide screens, drill-in with a back button on phones.
+- **Views.** Chats, Assistant, WhatsApp (connection/status + “Open WhatsApp” live client), Settings.
+- **Themes.** Light/dark/system, four accent colours, compact mode toggle. Settings are saved through `ClawLink.saveSettings`; in browser preview only endpoint/model/system prompt are kept in `localStorage`.
+- **Chat controls.** Per-chat AI mode (Default / Always / Never) via `setChatMode`, optional per-chat instruction via `setChatPrompt`, smart draft, summary, send, open in WhatsApp.
+- **Bridge usage.** `window.ClawLink.getSnapshot()`, `getMessages(chatId)`, `saveSettings(json)`, `sendMessage`, `generate`, `askAssistant`, `testAi`, `openWhatsApp`, `refresh`, `reconnect`, `logout`, `clearAssistant`, `clearHistory`, `previewSound`. Native → UI events arrive via `window.ClawLinkApp.onNativeEvent(type, payload)`.
+- **Preview mode.** When `window.ClawLink` is absent (e.g., opening `index.html` from a static server), the JS falls back to sample data, shows a “Demo” badge, disables real bridge effects and simulates sends/AI locally so the entire interface can be tested in a desktop or mobile browser.
+- **Sounds.** `message.wav` and `sent.wav` live beside the HTML; `SoundPlayer` plays them through `MediaPlayer` and vibrates when enabled. Settings has preview buttons for each.
+- **Accessibility / responsiveness.** Semantic buttons with `aria-label`s or visible text, keyboard-operable modal/settings, focus-visible outlines, and 44 px minimum touch targets at phone width (verified in a 390×844 headless Chrome pass: no horizontal overflow, no console errors).
+
+## 10. Storage schema (high level)
+
+`ChatStore` keeps three tables:
+
+- `chats` — id, name, group flag, last message, timestamp, unread count, plus per-chat rules (`ai_mode` = `DEFAULT`/`ALWAYS`/`NEVER`, `custom_prompt`, and `known` to distinguish new chats from existing ones);
+- `messages` — WhatsApp message id (primary key), chat id, body, sender, timestamp, from-me flag, type (indexed on `chat_id, timestamp`);
+- `assistant` — role/body/timestamp history for the assistant tab.
+
+`markRead` clears unread counts when a chat is opened. `knownChat` means the chat existed in the store before this event. `statsJson` supplies small counters for the UI. `clearHistory` wipes chats/messages/assistant; settings and the API key are preserved. Uninstalling or clearing app data removes the local database.
+
+## 11. Failure modes and limits
+
+- **WhatsApp Web changes its internals.** `wa_boot.js` depends on `WAWebCollections`, `WAWebSocketModel` and `WWebJS`. If WhatsApp renames or removes these, sync/AI may stop until the adapter is updated; the UI still functions and the live WhatsApp Web view remains usable for manual use.
+- **No guaranteed background immortality.** Doze and aggressive OEM battery management can still pause network or kill processes. The foreground service, optional wake lock, boot receiver, keep-alive and network callback improve odds but cannot override OS policy.
+- **QR / re-link may still be needed.** If WhatsApp invalidates the linked browser session server-side, the only recovery is scanning a new QR, which the app surfaces through the logged-out state.
+- **Blocked media / document flows.** WhatsApp Web file chooser is forwarded to `startActivityForResult`, and `onActivityResult` returns the result. It has not been device-tested; very large media or unusual MIME types may still be rejected by WhatsApp Web.
+- **AI privacy.** Message context is sent to whatever endpoint you configure. A local endpoint keeps it on your network; a public provider is subject to that provider’s policy.
+- **Not yet device-verified.** Unit tests and browser-preview checks pass, but on-device behaviour (WebView vendor differences, pairing, background battery, notifications) remains to be validated.
