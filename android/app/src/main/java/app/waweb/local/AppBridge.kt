@@ -1,9 +1,13 @@
 package app.waweb.local
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.webkit.JavascriptInterface
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -15,9 +19,11 @@ class AppBridge(
 ) {
     interface Host {
     fun chooseArchiveFolder()
+        fun createExportFile(filename: String, mimeType: String, content: String)
         fun showWhatsApp(chatId: String)
         fun showApp()
         fun setChatWallpaper(file: String)
+        fun setBarIcons(darkIcons: Boolean)
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -37,12 +43,48 @@ class AppBridge(
         .toString()
 
     @JavascriptInterface
+    fun getExportMessages(chatId: String): String {
+        if (chatId.isBlank() || chatId.length > 300) return "[]"
+        return app.store.messagesJson(chatId, limit = -1).toString()
+    }
+
+    @JavascriptInterface
+    fun saveExportFile(filename: String, mimeType: String, content: String): Boolean {
+        if (filename.isBlank() || filename.length > 180 || content.length > 80_000_000) return false
+        val safeName = filename.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(140).ifBlank { "clawlink-export" }
+        val safeMime = if (mimeType in listOf("text/plain", "application/json", "text/csv")) mimeType else "application/octet-stream"
+        main.post { host.createExportFile(safeName, safeMime, content) }
+        return true
+    }
+
+    @JavascriptInterface
     fun getMessages(chatId: String): String {
         if (chatId.length > 300) return "[]"
         app.store.markRead(chatId)
         app.engine.requestMessages(chatId)
         app.engine.markChatSeen(chatId)
         return app.store.messagesJson(chatId).toString()
+    }
+
+    @JavascriptInterface
+    fun openMedia(url: String): Boolean {
+        val prefix = "https://appassets.androidplatform.net/media/"
+        if (!url.startsWith(prefix)) return false
+        val name = url.removePrefix(prefix).substringBefore('?').substringBefore('#')
+        if (name.isBlank() || name.length > 160 || name.contains('/') || name.contains('\\') || name.contains("..")) return false
+        val file = File(File(app.filesDir, "clawlink-media"), name)
+        if (!file.isFile) return false
+        return try {
+            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
+            val uri: Uri = FileProvider.getUriForFile(app, BuildConfig.APPLICATION_ID + ".fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, mime)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            app.startActivity(Intent.createChooser(intent, "Open attachment").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     @JavascriptInterface
@@ -150,6 +192,7 @@ class AppBridge(
     }
 
     @JavascriptInterface
+    @JvmOverloads
     fun sendMessage(chatId: String, text: String, quotedId: String? = null): String {
         if (chatId.length > 300 || text.length > 12_000) {
             return JSONObject().put("error", "Message is too long.").toString()
@@ -164,7 +207,7 @@ class AppBridge(
     }
 
     @JavascriptInterface
-    fun sendMedia(chatId: String, dataUrl: String, filename: String, caption: String, asVoice: Boolean): String {
+    fun sendMedia(chatId: String, dataUrl: String, filename: String, caption: String, asVoice: Boolean, asSticker: Boolean): String {
         if (chatId.isBlank() || chatId.length > 300 || dataUrl.length > 22_000_000) {
             return JSONObject().put("error", "Choose a file smaller than 16 MB.").toString()
         }
@@ -174,7 +217,7 @@ class AppBridge(
         }
         val mime = dataUrl.substring(5, dataUrl.indexOf(';')).take(120)
         val data = dataUrl.substring(comma + 1)
-        val requestId = app.engine.sendMedia(chatId, data, mime, filename.take(240), caption.take(4000), asVoice)
+        val requestId = app.engine.sendMedia(chatId, data, mime, filename.take(240), caption.take(4000), asVoice, asSticker)
         return if (requestId == null) JSONObject().put("error", "WhatsApp is not ready to send this file.").toString()
         else JSONObject().put("requestId", requestId).toString()
     }
@@ -206,6 +249,16 @@ class AppBridge(
             requestId.ifBlank { UUID.randomUUID().toString() },
             attachmentsJson.ifBlank { "[]" },
         )
+    }
+
+
+    @JavascriptInterface
+    fun discoverModels(baseUrl: String, apiKey: String): String {
+        if (baseUrl.length > 1000 || apiKey.length > 500) return JSONObject().put("error", "Invalid provider details.").toString()
+        return when (val result = Llm.listModels(baseUrl.trim(), apiKey.trim().ifBlank { app.settings.apiKey() })) {
+            is LlmResult.Success -> JSONObject().put("models", JSONArray(result.text)).put("ok", true).toString()
+            is LlmResult.Failure -> JSONObject().put("error", result.message).put("ok", false).toString()
+        }
     }
 
     @JavascriptInterface
@@ -282,6 +335,11 @@ class AppBridge(
         val allowed = setOf("default.png", "san-francisco-bay.jpg", "sonoma-horizon.jpg", "theme-1.jpg", "theme-2.jpg", "utah-evening.jpg")
         if (file.isNotEmpty() && file !in allowed) return
         main.post { host.setChatWallpaper(file) }
+    }
+
+    @JavascriptInterface
+    fun setBarIcons(darkIcons: Boolean) {
+        main.post { host.setBarIcons(darkIcons) }
     }
 
     @JavascriptInterface

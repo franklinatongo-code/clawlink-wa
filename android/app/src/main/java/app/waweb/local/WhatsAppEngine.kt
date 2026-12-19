@@ -24,6 +24,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -72,6 +74,7 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
         val chatName: String,
         val body: String,
         val sender: String,
+        val senderId: String,
         val type: String,
         val timestamp: Long,
         val fromMe: Boolean,
@@ -427,13 +430,24 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
         pending[requestId] = PendingSend(
             chatId, clean, automatic, quotedId, quote?.first.orEmpty(), quote?.second.orEmpty(), scheduledId,
         )
-        val script = "window.__waSend && window.__waSend(${JSONObject.quote(chatId)}, " +
-            "${JSONObject.quote(clean)}, ${quotedId?.let(JSONObject::quote) ?: "null"}, ${JSONObject.quote(requestId)})"
+        val script = "(function(){ if (typeof window.__waSend === 'function') { window.__waSend(${JSONObject.quote(chatId)}, " +
+            "${JSONObject.quote(clean)}, ${quotedId?.let(JSONObject::quote) ?: "null"}, ${JSONObject.quote(requestId)}); } else { " +
+            "AndroidWA.onError(JSON.stringify({requestId:${JSONObject.quote(requestId)},chatId:${JSONObject.quote(chatId)},error:'WhatsApp send adapter is not installed. Reconnect WhatsApp and retry.'})); } })();"
         evaluate(script)
+        // Never leave an optimistic bubble pending forever if the WebView adapter
+        // fails to call back (for example, after a WhatsApp Web reload).
+        main.postDelayed({
+            if (pending.remove(requestId) != null) {
+                AppEvents.emit("sendError", JSONObject()
+                    .put("requestId", requestId)
+                    .put("chatId", chatId)
+                    .put("error", "WhatsApp did not confirm the message. Check the connection and try again."))
+            }
+        }, 30_000L)
         return requestId
     }
 
-    fun sendMedia(chatId: String, data: String, mime: String, filename: String, caption: String, asVoice: Boolean): String? {
+    fun sendMedia(chatId: String, data: String, mime: String, filename: String, caption: String, asVoice: Boolean, asSticker: Boolean = false): String? {
         if (!ready || chatId.isBlank() || data.isBlank() || data.length > 22_000_000) {
             AppEvents.emit("sendError", JSONObject().put("chatId", chatId).put("error", "WhatsApp is not ready, or the selected file is too large."))
             return null
@@ -441,15 +455,17 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
         val requestId = UUID.randomUUID().toString()
         val type = when {
             asVoice -> "ptt"
+            asSticker -> "sticker"
             mime.startsWith("image/") -> "image"
             mime.startsWith("video/") -> "video"
+            mime.startsWith("audio/") -> "audio"
             else -> "document"
         }
         val label = caption.trim().ifBlank { filename }
         pending[requestId] = PendingSend(chatId, label, false, null, "", "", null, type)
         val script = "window.__waSendMedia && window.__waSendMedia(" +
             "${JSONObject.quote(chatId)}, ${JSONObject.quote(data)}, ${JSONObject.quote(mime)}, " +
-            "${JSONObject.quote(filename)}, ${JSONObject.quote(caption)}, $asVoice, ${JSONObject.quote(requestId)})"
+            "${JSONObject.quote(filename)}, ${JSONObject.quote(caption)}, $asVoice, $asSticker, ${JSONObject.quote(requestId)})"
         evaluate(script)
         return requestId
     }
@@ -487,7 +503,7 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
     private fun decisionFor(chatId: String, knownChat: Boolean, mentioned: Boolean): PolicyDecision {
         val settings = app.settings.current()
         val config = PolicyConfig(
-            automationEnabled = settings.automationEnabled,
+            automationEnabled = settings.aiEnabled && settings.automationEnabled,
             directScope = settings.directScope,
             groupScope = settings.groupScope,
             quietHours = settings.quietHours && QuietHours.isActive(settings.quietStart, settings.quietEnd),
@@ -516,16 +532,28 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
         }
         val quoted = raw.optJSONObject("quoted")
         val media = raw.optJSONObject("media")?.takeIf { it.optString("data").isNotBlank() }
+        val groupMessage = raw.optBoolean("isGroup", chatId.endsWith("@g.us"))
+        val senderId = raw.optString("senderId").ifBlank { raw.optString("author") }
+        val explicitSender = raw.optString("senderName").ifBlank { raw.optString("sender") }
+        val senderLabel = when {
+            explicitSender.isNotBlank() -> explicitSender
+            raw.optString("senderPhone").isNotBlank() -> raw.optString("senderPhone")
+            groupMessage && senderId.endsWith("@c.us") -> "+" + senderId.substringBefore('@')
+            groupMessage && senderId.endsWith("@s.whatsapp.net") -> "+" + senderId.substringBefore('@')
+            groupMessage && senderId.isNotBlank() -> "Group participant"
+            else -> raw.optString("from").ifBlank { raw.optString("author") }
+        }
         return IncomingMessage(
             id = id,
             chatId = chatId,
             chatName = raw.optString("chatName").ifBlank { chatId.substringBefore('@') },
             body = raw.optString("body").take(64_000),
-            sender = raw.optString("from").ifBlank { raw.optString("author") },
+            sender = senderLabel,
+            senderId = senderId,
             type = raw.optString("type", "chat"),
             timestamp = timestamp,
             fromMe = fromMe,
-            isGroup = raw.optBoolean("isGroup", chatId.endsWith("@g.us")),
+            isGroup = groupMessage,
             isMentioned = raw.optBoolean("isMentioned"),
             quotedId = quoted?.optString("id").orEmpty(),
             quotedBody = quoted?.optString("body").orEmpty(),
@@ -685,12 +713,14 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
                 message.id, message.chatId, message.body, message.sender, message.timestamp,
                 true, message.isGroup, message.type,
                 quotedId = message.quotedId, quotedBody = message.quotedBody, quotedSender = message.quotedSender,
+                mediaDesc = raw.optString("mediaDesc"), senderId = message.senderId,
             )
         } else {
             app.store.insertIncoming(
                 message.id, message.chatId, message.chatName, message.body, message.sender,
                 message.timestamp, message.isGroup, message.type,
                 quotedId = message.quotedId, quotedBody = message.quotedBody, quotedSender = message.quotedSender,
+                mediaDesc = raw.optString("mediaDesc"), senderId = message.senderId,
             )
         }
         if (!inserted) return
@@ -717,6 +747,7 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
 
     private fun handleAutomation(message: IncomingMessage, wasKnown: Boolean, isFresh: Boolean) {
         val settings = app.settings.current()
+        if (!settings.aiEnabled) return
         if (!isFresh && !settings.replyToBacklog) return
         var effectiveText = message.body
         if (message.media != null) {
@@ -730,9 +761,15 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
         }
         if (effectiveText.isBlank()) return
         val latest = app.settings.current()
-        if (!latest.automationEnabled) return
-        val mode = app.store.chatMode(message.chatId)
-        if (mode == ReplyPolicy.NEVER) return
+        if (!latest.aiEnabled || !latest.automationEnabled) return
+
+        // Enforce the native send policy before every automated path, including
+        // away messages, keyword rules and welcome messages. Previously those
+        // deterministic paths could run before the scope check and bypass OFF,
+        // NEW, MENTIONS or SELECTED restrictions.
+        val policy = decisionFor(message.chatId, wasKnown, message.isMentioned)
+        if (!policy.allowed) return
+
         val typingDelay = if (latest.showTyping) (latest.replyDelaySec.coerceIn(0, 10) * 1000L).coerceAtLeast(500L) else 0L
 
         // Away auto-reply (once every 6 hours per chat) takes priority while active.
@@ -762,8 +799,6 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
             return
         }
 
-        if (!decisionFor(message.chatId, wasKnown, message.isMentioned).allowed) return
-
         emitTyping(message.chatId, true)
         setWhatsAppTyping(message.chatId, true)
         val started = System.currentTimeMillis()
@@ -792,7 +827,7 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
                         val remaining = typingDelay - (System.currentTimeMillis() - started)
                         if (remaining > 0) runCatching { Thread.sleep(remaining.coerceAtMost(10_000L)) }
                     }
-                    if (app.settings.current().automationEnabled) {
+                    if (app.settings.current().aiEnabled && app.settings.current().automationEnabled) {
                         sendText(
                             message.chatId,
                             result.text,
@@ -815,8 +850,10 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
     }
 
     fun generate(chatId: String, kind: String, requestId: String) {
+        if (!app.settings.current().aiEnabled) { AppEvents.emit("aiResult", JSONObject().put("requestId", requestId).put("chatId", chatId).put("kind", kind).put("error", "AI is paused globally.")); return }
         aiTasks.execute {
             val settings = app.settings.current()
+            if (!settings.aiEnabled) { AppEvents.emit("aiResult", JSONObject().put("requestId", requestId).put("chatId", chatId).put("kind", kind).put("error", "AI is paused globally.")); return@execute }
             val history = app.store.recentMessages(chatId, settings.contextMessages.coerceAtLeast(12))
             if (history.isEmpty()) {
                 AppEvents.emit(
@@ -853,15 +890,18 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
                     buildSystemPrompt(settings),
                 )
             }
-            AppEvents.emit("aiResult", aiResultJson(requestId, chatId, kind, result))
+            val finalResult = if (app.settings.current().aiEnabled) result else LlmResult.Failure("AI was paused before the task completed.", false)
+            AppEvents.emit("aiResult", aiResultJson(requestId, chatId, kind, finalResult))
         }
     }
 
     fun translateText(text: String, language: String, requestId: String) {
+        if (!app.settings.current().aiEnabled) { AppEvents.emit("aiResult", JSONObject().put("requestId", requestId).put("chatId", "").put("kind", "translateText").put("error", "AI is paused globally.")); return }
         val clean = text.trim().take(8000)
         if (clean.isEmpty()) return
         aiTasks.execute {
             val settings = app.settings.current()
+            if (!settings.aiEnabled) { AppEvents.emit("aiResult", JSONObject().put("requestId", requestId).put("chatId", "").put("kind", "translateText").put("error", "AI is paused globally.")); return@execute }
             val target = language.trim().ifBlank { "English" }.take(40)
             val result = Llm.complete(
                 settings,
@@ -869,15 +909,18 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
                 listOf(LlmMessage("user", clean)),
                 "Translate the user's message into $target. Preserve tone and meaning. Return only the translation.",
             )
-            AppEvents.emit("aiResult", aiResultJson(requestId, "", "translateText", result))
+            val finalResult = if (app.settings.current().aiEnabled) result else LlmResult.Failure("AI was paused before the task completed.", false)
+            AppEvents.emit("aiResult", aiResultJson(requestId, "", "translateText", finalResult))
         }
     }
 
     fun askAssistant(text: String, chatId: String, requestId: String, attachmentsJson: String) {
+        if (!app.settings.current().aiEnabled) { AppEvents.emit("aiResult", JSONObject().put("requestId", requestId).put("chatId", "").put("kind", "assistant").put("error", "AI is paused globally.")); return }
         val clean = text.trim().take(32_000)
         val attachments = runCatching { JSONArray(attachmentsJson.ifBlank { "[]" }) }.getOrDefault(JSONArray())
         aiTasks.execute {
             val settings = app.settings.current()
+            if (!settings.aiEnabled) { AppEvents.emit("aiResult", JSONObject().put("requestId", requestId).put("chatId", "").put("kind", "assistant").put("error", "AI is paused globally.")); return@execute }
             val notes = mutableListOf<String>()
             val images = mutableListOf<String>()
             var prompt = clean
@@ -948,22 +991,25 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
                 finalPrompt,
                 images.firstOrNull(),
             )
-            val result = Llm.complete(settings, app.settings.apiKey(), finalMessages, systemPrompt)
-            if (result is LlmResult.Success) app.store.addAssistant("assistant", result.text)
+            val result = if (app.settings.current().aiEnabled) Llm.complete(settings, app.settings.apiKey(), finalMessages, systemPrompt) else LlmResult.Failure("AI was paused before the response completed.", false)
+            if (result is LlmResult.Success && app.settings.current().aiEnabled) app.store.addAssistant("assistant", result.text)
             AppEvents.emit("aiResult", aiResultJson(requestId, "", "assistant", result))
         }
     }
 
     fun testAi(requestId: String) {
+        if (!app.settings.current().aiEnabled) { AppEvents.emit("testResult", JSONObject().put("requestId", requestId).put("kind", "test").put("error", "AI is paused globally.")); return }
         aiTasks.execute {
             val settings = app.settings.current()
+            if (!settings.aiEnabled) { AppEvents.emit("testResult", JSONObject().put("requestId", requestId).put("kind", "test").put("error", "AI is paused globally.")); return@execute }
             val result = Llm.complete(
                 settings,
                 app.settings.apiKey(),
                 listOf(LlmMessage("user", "Reply with exactly OK.")),
                 "You are a connection test. Reply with exactly OK.",
             )
-            AppEvents.emit("testResult", aiResultJson(requestId, "", "test", result))
+            val finalResult = if (app.settings.current().aiEnabled) result else LlmResult.Failure("AI was paused before the test completed.", false)
+            AppEvents.emit("testResult", aiResultJson(requestId, "", "test", finalResult))
         }
     }
 
@@ -1074,6 +1120,74 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
         }
 
         @JavascriptInterface
+        fun onSenderAvatar(json: String) {
+            if (json.length > 700_000) return
+            ingest.execute {
+                val payload = runCatching { JSONObject(json) }.getOrNull() ?: return@execute
+                val senderId = payload.optString("senderId")
+                val avatarData = payload.optString("avatarData")
+                if (app.store.updateContactAvatar(senderId, avatarData)) {
+                    AppEvents.emit("senderAvatar", JSONObject().put("senderId", senderId).put("avatarData", avatarData))
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun onMediaData(json: String) {
+            if (json.length > 24_000_000) return
+            ingest.execute {
+                try {
+                    val payload = JSONObject(json)
+                    val messageId = payload.optString("messageId")
+                    val data = payload.optString("data")
+                    if (messageId.isBlank() || messageId.length > 400 || data.isBlank() || data.length > 20_000_000) return@execute
+                    val bytes = Base64.decode(data, Base64.DEFAULT)
+                    if (bytes.isEmpty() || bytes.size > 13 * 1024 * 1024) return@execute
+                    val mime = payload.optString("mimetype").ifBlank { "application/octet-stream" }.lowercase().take(120)
+                    val filename = payload.optString("filename").take(240)
+                    val storedName = sha256Hex(messageId).take(32) + "." + safeMediaExtension(mime, filename)
+                    val dir = File(app.filesDir, "clawlink-media").apply { mkdirs() }
+                    val target = File(dir, storedName)
+                    val temp = File(dir, storedName + ".tmp")
+                    temp.writeBytes(bytes)
+                    if (!temp.renameTo(target)) {
+                        target.writeBytes(bytes)
+                        temp.delete()
+                    }
+                    val chatId = app.store.updateMessageMediaFile(messageId, storedName, mime, filename)
+                    if (chatId != null) AppEvents.emit("messages", JSONObject().put("chatId", chatId))
+                } catch (_: Exception) {}
+            }
+        }
+
+        private fun sha256Hex(value: String): String = MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
+        private fun safeMediaExtension(mime: String, filename: String): String {
+            val fromName = filename.substringAfterLast('.', "").lowercase().filter { it.isLetterOrDigit() }
+            if (fromName.length in 1..8) return fromName
+            return when (mime) {
+                "image/jpeg", "image/jpg" -> "jpg"
+                "image/png" -> "png"
+                "image/webp" -> "webp"
+                "image/gif" -> "gif"
+                "video/mp4" -> "mp4"
+                "video/3gpp" -> "3gp"
+                "video/webm" -> "webm"
+                "audio/mpeg" -> "mp3"
+                "audio/mp4", "audio/m4a" -> "m4a"
+                "audio/webm" -> "webm"
+                "audio/ogg", "audio/opus" -> "ogg"
+                "audio/aac" -> "aac"
+                "audio/amr" -> "amr"
+                "application/pdf" -> "pdf"
+                "text/plain" -> "txt"
+                else -> "bin"
+            }
+        }
+
+        @JavascriptInterface
         fun onChats(json: String) {
             if (json.length > 6_000_000) return
             ingest.execute {
@@ -1119,7 +1233,7 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
                         message.fromMe, message.isGroup, message.type,
                         status = status,
                         quotedId = message.quotedId, quotedBody = message.quotedBody, quotedSender = message.quotedSender,
-                        mediaDesc = mediaDesc,
+                        mediaDesc = mediaDesc, senderId = message.senderId,
                     )
                     app.archive.enqueue(JSONObject().apply {
                         put("id", message.id); put("chatId", message.chatId); put("chatName", message.chatName)
@@ -1159,7 +1273,7 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
             )
             app.archive.enqueue(JSONObject().apply {
                 put("id", id); put("chatId", send.chatId); put("chatName", send.chatId.substringBefore('@'))
-                put("body", send.text); put("sender", "Me"); put("timestamp", ts); put("fromMe", true); put("type", "chat")
+                put("body", send.text); put("sender", "Me"); put("timestamp", ts); put("fromMe", true); put("type", send.type)
                 put("kind", if (send.chatId.endsWith("@g.us")) "group" else "personal")
             })
             app.sounds.sent()
@@ -1206,7 +1320,8 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
             AppEvents.emit("sendError", JSONObject().apply {
                 put("requestId", requestId)
                 put("chatId", payload.optString("chatId", send?.chatId.orEmpty()))
-                put("error", "WhatsApp could not send the message. Check the live session and try again.")
+                val detail = payload.optString("error").take(240)
+                put("error", if (detail.isNotBlank()) "WhatsApp send failed: $detail" else "WhatsApp could not send the message. Check the live session and try again.")
             })
         }
 

@@ -44,6 +44,17 @@ class ReplyPolicyTest {
     }
 
     @Test
+    fun restrictedScopesBlockDeterministicAndAiReplyPathsAtTheSharedPolicyBoundary() {
+        val off = base.copy(directScope = "OFF", groupScope = "OFF")
+        assertFalse(ReplyPolicy.decide(off, false, false, false, ReplyPolicy.DEFAULT).allowed)
+        assertFalse(ReplyPolicy.decide(off, true, true, true, ReplyPolicy.DEFAULT).allowed)
+
+        val newOnly = base.copy(directScope = "NEW")
+        assertTrue(ReplyPolicy.decide(newOnly, false, false, false, ReplyPolicy.DEFAULT).allowed)
+        assertFalse(ReplyPolicy.decide(newOnly, false, true, false, ReplyPolicy.DEFAULT).allowed)
+    }
+
+    @Test
     fun quietHoursBlockEvenAnOverride() {
         assertFalse(ReplyPolicy.decide(base.copy(quietHours = true), false, false, false, ReplyPolicy.ALWAYS).allowed)
     }

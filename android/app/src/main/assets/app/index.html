@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <div class="app-shell" id="app-shell">
+  <div class="app-shell" id="app-shell" data-page="chats">
     <aside class="nav-rail" aria-label="Primary navigation">
       <button class="brand-mark" data-page-link="chats" aria-label="ClawLink home">
         <img src="clawlink-icon.png" alt="">
@@ -36,7 +36,6 @@
     <main class="main-shell">
       <header class="mobile-header">
         <div class="mobile-header-left">
-          <span class="usage-timer" id="usage-timer" title="Time spent in ClawLink today">00:00</span>
           <button class="mobile-brand" data-page-link="chats" aria-label="ClawLink home"><strong>ClawLink</strong></button>
         </div>
         <div class="mobile-header-actions"><button class="icon-button soft" id="mobile-overflow-button" aria-label="More options" title="More options"><span data-icon="more"></span></button><button class="mobile-presence" data-page-link="whatsapp" aria-label="Connection status"><span class="presence-dot"></span><span id="mobile-status">Connected</span></button></div>
@@ -69,6 +68,8 @@
       </section>
 
       <section class="page assistant-page" id="page-assistant" aria-label="AI assistant" hidden>
+        <div class="assistant-topbar"><div><p class="eyebrow">AI WORKSPACE</p><strong>ClawLink Assistant</strong></div><button class="icon-button soft" id="assistant-control-button" type="button" aria-label="AI controls" aria-expanded="false" title="AI controls"><span data-icon="more"></span></button></div>
+        <div class="assistant-control-menu" id="assistant-control-menu" hidden><div class="assistant-control-heading"><div><strong>AI controls</strong><small>Pause all AI activity across ClawLink</small></div></div><label class="assistant-global-toggle"><span><b>Global AI switch</b><small id="assistant-global-status">AI is active</small></span><input type="checkbox" id="assistant-global-enabled" checked><i aria-hidden="true"></i></label><p class="assistant-control-note">Turning AI off blocks assistant requests and automated AI replies, including queued work that has not started. WhatsApp messaging and syncing remain available.</p><button type="button" class="assistant-control-settings" data-open-settings="automation">Open AI settings</button></div>
         <div class="assistant-scroll" id="assistant-scroll">
           <div class="assistant-content" id="assistant-content"></div>
         </div>
@@ -134,6 +135,7 @@
             <button data-settings-tab="business"><span data-icon="briefcase"></span>Business</button>
             <button data-settings-tab="style"><span data-icon="assistant"></span>Style</button>
             <button data-settings-tab="experience"><span data-icon="palette"></span>Appearance</button>
+            <button data-settings-tab="profiles"><span data-icon="user"></span>Profiles</button>
             <button data-settings-tab="connection"><span data-icon="wifi"></span>Connection</button>
             <button data-settings-tab="sync"><span data-icon="database"></span>Sync</button>
           </nav>
@@ -171,10 +173,13 @@
 
           <div class="settings-panel" data-settings-panel="provider" hidden>
             <div class="settings-card card"><div class="card-title"><h2>AI provider</h2><p>Use any OpenAI-compatible chat-completions endpoint. Your key is encrypted with Android Keystore and never returned to the interface.</p></div>
-              <div class="field"><label for="base-url">Chat completions URL</label><input id="base-url" type="url" data-setting="baseUrl" spellcheck="false" placeholder="https://api.openai.com/v1/chat/completions"><small>HTTPS required, except for local/private-network models.</small></div>
-              <div class="field"><label for="model-name">Model</label><input id="model-name" type="text" data-setting="model" spellcheck="false" placeholder="gpt-4o-mini"></div>
-              <div class="field"><label for="api-key">API key</label><div class="secret-field"><input id="api-key" type="password" autocomplete="new-password" placeholder="Enter a new API key"><button class="icon-button" id="toggle-key" type="button" aria-label="Show API key"><span data-icon="eye"></span></button></div><small id="key-status">No key saved yet</small></div>
-              <div class="button-row"><button class="button primary" id="save-provider"><span data-icon="check"></span>Save provider</button><button class="button secondary" id="test-provider"><span data-icon="activity"></span>Test connection</button></div><div class="inline-result" id="provider-result" role="status" hidden></div>
+              <div class="field"><label for="provider-choice">Provider</label><select id="provider-choice" data-setting="provider"><option value="openai">OpenAI</option><option value="openrouter">OpenRouter</option><option value="groq">Groq</option><option value="deepseek">DeepSeek</option><option value="together">Together AI</option><option value="mistral">Mistral</option><option value="nvidia">NVIDIA NIM</option><option value="gemini">Google Gemini</option><option value="opencode">OpenCode</option><option value="custom">Custom OpenAI-compatible provider</option></select><small>Choose a provider, enter its API key, then connect to load the models available to your account.</small></div>
+              <div class="field" id="custom-endpoint-field" hidden><label for="base-url">Chat completions URL</label><input id="base-url" type="url" data-setting="baseUrl" spellcheck="false" placeholder="https://api.example.com/v1/chat/completions"><small>HTTPS required, except for local/private-network models.</small></div>
+              <div class="field"><label for="api-key">API key</label><div class="secret-field"><input id="api-key" type="password" autocomplete="new-password" placeholder="Paste your provider API key"><button class="icon-button" id="toggle-key" type="button" aria-label="Show API key"><span data-icon="eye"></span></button></div><small id="key-status">No key saved yet</small></div>
+              <div class="button-row"><button class="button primary" id="test-provider"><span data-icon="link"></span>Connect & load models</button></div><div class="inline-result" id="provider-result" role="status" hidden></div>
+              <div class="field"><label for="model-name">Primary model</label><select id="model-name" data-setting="model"><option value="gpt-4o-mini">Connect to load models</option></select></div>
+              <div class="field"><label for="fallback-model">Fallback model <span class="muted">(optional)</span></label><select id="fallback-model" data-setting="fallbackModel"><option value="">No fallback</option></select><small>Automatically try this model when the primary model returns a quota or rate-limit error. It must be available from the same provider.</small></div>
+              <button class="button secondary" id="save-provider"><span data-icon="check"></span>Save provider settings</button>
             </div>
             <div class="settings-card card"><div class="card-title"><h2>Instructions & context</h2><p>Control the AI’s core rules and how much conversation it sees.</p></div>
               <div class="field"><label for="system-prompt">Core instructions</label><textarea id="system-prompt" data-setting="systemPrompt" rows="5" maxlength="12000"></textarea><small>Per-chat instructions can add to this without replacing your global boundaries.</small></div>
@@ -213,12 +218,28 @@
               <div class="field"><label>Theme</label><div class="theme-choices" role="group" aria-label="Theme"><button data-theme-choice="SYSTEM"><span data-icon="monitor"></span>System</button><button data-theme-choice="LIGHT"><span data-icon="sun"></span>Light</button><button data-theme-choice="DARK"><span data-icon="moon"></span>Dark</button></div></div>
               <div class="field"><label>Accent</label><div class="accent-choices" role="group" aria-label="Accent color"><button data-accent-choice="GREEN" class="green" aria-label="WhatsApp green"></button><button data-accent-choice="BLUE" class="blue" aria-label="Messenger blue"></button><button data-accent-choice="VIOLET" class="violet" aria-label="Violet"></button><button data-accent-choice="CORAL" class="coral" aria-label="Coral"></button></div></div>
               <div class="setting-row"><div><h3>Compact conversations</h3><p>Fit more chats and messages on screen.</p></div><label class="switch"><input type="checkbox" data-setting="compact" aria-label="Compact conversations"><span></span></label></div>
+              <div class="setting-row bordered"><div><h3>Chat backgrounds</h3><p>Choose a photo or looping video for the Chats screen and conversations.</p></div><button class="button secondary" id="open-background-settings" type="button">Customize</button></div>
             </div>
             <div class="settings-card card"><div class="card-title"><h2>Sounds & feedback</h2><p>A subtle ring for incoming messages, never a noisy distraction.</p></div>
               <div class="setting-row bordered"><div><h3>Incoming message ring</h3><p>Play a soft, Messenger-style ping.</p></div><div class="setting-actions"><button class="icon-button soft" data-sound-preview="message" aria-label="Preview incoming sound"><span data-icon="play"></span></button><label class="switch"><input type="checkbox" data-setting="messageSound" aria-label="Incoming message ring"><span></span></label></div></div>
               <div class="setting-row bordered"><div><h3>Sent message sound</h3><p>A lighter cue after WhatsApp accepts your message.</p></div><div class="setting-actions"><button class="icon-button soft" data-sound-preview="sent" aria-label="Preview sent sound"><span data-icon="play"></span></button><label class="switch"><input type="checkbox" data-setting="sentSound" aria-label="Sent message sound"><span></span></label></div></div>
               <div class="setting-row"><div><h3>Vibration</h3><p>A short tactile cue with incoming messages.</p></div><label class="switch"><input type="checkbox" data-setting="vibration" aria-label="Vibration"><span></span></label></div>
             </div>
+          </div>
+
+          <div class="settings-panel" data-settings-panel="profiles" hidden>
+            <div class="settings-card card">
+              <div class="card-title"><h2>Default profile picture</h2><p>Used immediately for every contact and group participant while WhatsApp photos are loading, unavailable, or not set. A real WhatsApp photo always takes priority when it becomes available.</p></div>
+              <div class="profile-default-preview"><img id="default-avatar-preview" src="profile-default.jpg" alt="Default profile picture"><div><b>Your fallback image</b><small id="default-avatar-label">ClawLink default</small></div></div>
+              <div class="button-row profile-image-actions"><label class="button primary" for="default-avatar-file"><span data-icon="upload"></span>Choose custom image</label><input id="default-avatar-file" type="file" accept="image/*" hidden><button class="button secondary" id="reset-default-avatar" type="button">Use ClawLink default</button></div>
+            </div>
+            <div class="settings-card card"><div class="card-title"><h2>Template profile pictures</h2><p>Choose one of the profile pictures saved on this device. Your selection is stored locally.</p></div><div class="profile-template-grid" id="profile-template-grid">
+              <button class="profile-template-choice" type="button" data-profile-template="template-01.jpg"><img src="profile-templates/template-01.jpg" alt="Template profile picture 1"><span>Template 1</span></button>
+              <button class="profile-template-choice" type="button" data-profile-template="template-02.jpg"><img src="profile-templates/template-02.jpg" alt="Template profile picture 2"><span>Template 2</span></button>
+              <button class="profile-template-choice" type="button" data-profile-template="template-03.jpg"><img src="profile-templates/template-03.jpg" alt="Template profile picture 3"><span>Template 3</span></button>
+              <button class="profile-template-choice" type="button" data-profile-template="template-04.webp"><img src="profile-templates/template-04.webp" alt="Template profile picture 4"><span>Template 4</span></button>
+              <button class="profile-template-choice" type="button" data-profile-template="template-05.jpg"><img src="profile-templates/template-05.jpg" alt="Template profile picture 5"><span>Template 5</span></button>
+            </div></div>
           </div>
 
           <div class="settings-panel" data-settings-panel="sync" hidden>

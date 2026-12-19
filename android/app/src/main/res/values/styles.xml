@@ -2,9 +2,12 @@
 <resources>
     <style name="Theme.ClawLink" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
+        <!-- Android 15 enforces edge-to-edge for targetSdk 35 and may ignore statusBarColor. -->
+        <item name="android:windowBackground">#141416</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:statusBarColor">@android:color/transparent</item>
-        <item name="android:navigationBarColor">#10231D</item>
+        <item name="android:statusBarColor">#141416</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarDividerColor">@android:color/transparent</item>
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowNoTitle">true</item>
     </style>

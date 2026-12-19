@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
@@ -19,6 +20,7 @@ import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.MimeTypeMap
 import android.webkit.WebChromeClient
 import android.webkit.PermissionRequest
 import android.webkit.WebResourceRequest
@@ -31,9 +33,13 @@ import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
 
 class MainActivity : Activity(), AppBridge.Host {
     private val app by lazy { application as ClawLinkApplication }
@@ -43,8 +49,15 @@ class MainActivity : Activity(), AppBridge.Host {
     private lateinit var liveContainer: FrameLayout
     private lateinit var liveStatus: TextView
     private var showingLive = false
+    private var chatWallpaperActive = false
+    private var chatWallpaperAsset = ""
+    private var darkSystemBarIcons = false
+    private var statusInsetDp = 0
+    private var navInsetDp = 0
+    private var keyboardInsetDp = 0
     private var appFileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebPermissionRequest: PermissionRequest? = null
+    private var pendingExportContent: String? = null
 
     private val listener = AppEventListener { type, payload ->
         if (!::appView.isInitialized) return@AppEventListener
@@ -64,51 +77,79 @@ class MainActivity : Activity(), AppBridge.Host {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Let the conversation wallpaper continue behind the entire Android
-        // status bar. The WebView paints one continuous background edge-to-edge.
-        window.statusBarColor = Color.TRANSPARENT
-        // Keep Android's system navigation area transparent. The app/WebView
-        // content behind it provides the visible background during a chat.
-        window.navigationBarColor = Color.TRANSPARENT
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            window.isStatusBarContrastEnforced = false
-            window.isNavigationBarContrastEnforced = false
-        }
-        window.decorView.systemUiVisibility = (window.decorView.systemUiVisibility or
-            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-            View.SYSTEM_UI_FLAG_LAYOUT_STABLE) and
-            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv() and
-            View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+        darkSystemBarIcons = initialDarkIcons()
+        // Draw the WebView behind both system bars so the active screen's real
+        // background (including chat wallpaper) continues underneath them.
+        configureSystemBars()
         val root = FrameLayout(this).apply {
-            // Keep the system navigation area transparent so the WebView wallpaper
-            // can continue underneath Android's navigation buttons.
-            setBackgroundColor(Color.TRANSPARENT)
+            setBackgroundColor(if (darkSystemBarIcons) Color.rgb(244, 246, 250) else Color.rgb(20, 20, 22))
         }
-        // Safe-area spacing is applied in the web UI on non-chat pages.
+        rootFrame = root
+        // Publish measured system/IME insets to the web UI. The listener runs on
+        // every inset change (rotation, keyboard, gesture/3-button navigation).
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            val top = (bars.top / resources.displayMetrics.density).toInt()
-            val bottom = (bars.bottom / resources.displayMetrics.density).toInt()
-            if (::appView.isInitialized) {
-                appView.post {
-                    appView.evaluateJavascript(
-                        "document.documentElement.style.setProperty('--android-status-inset', '${top}px');" +
-                            "document.documentElement.style.setProperty('--android-nav-inset', '${bottom}px');",
-                        null,
-                    )
-                }
-            }
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
+            statusInsetDp = Math.round(bars.top / density)
+            navInsetDp = Math.round(bars.bottom / density)
+            keyboardInsetDp = Math.max(0, Math.round((ime.bottom - bars.bottom) / density))
+            applyInsetsToWeb()
             insets
         }
-        ViewCompat.requestApplyInsets(root)
         setContentView(root)
         buildLiveShell(root)
         buildAppView(root)
+        ViewCompat.requestApplyInsets(root)
         app.engine.attach(liveContainer, this)
         app.engine.start()
         if (app.settings.current().backgroundSync) runCatching { SessionService.start(this) }
         requestNotificationPermission()
+    }
+
+    private fun initialDarkIcons(): Boolean {
+        return when (app.settings.current().theme.uppercase()) {
+            "LIGHT" -> true
+            "DARK" -> false
+            else -> (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) !=
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+        }
+    }
+
+    private fun applyInsetsToWeb() {
+        if (!::appView.isInitialized) return
+        appView.post {
+            if (!::appView.isInitialized) return@post
+            appView.evaluateJavascript(
+                "window.ClawLinkApp && window.ClawLinkApp.setSystemInsets($statusInsetDp, $navInsetDp, $keyboardInsetDp);",
+                null,
+            )
+        }
+    }
+
+    private fun configureSystemBars() {
+        // Edge-to-edge: the WebView owns the whole window, system bars are
+        // transparent overlays, and the web UI applies measured safe-area insets.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val backdrop = if (darkSystemBarIcons) Color.rgb(244, 246, 250) else Color.rgb(20, 20, 22)
+        window.setBackgroundDrawable(ColorDrawable(backdrop))
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.navigationBarDividerColor = Color.TRANSPARENT
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = darkSystemBarIcons
+            isAppearanceLightNavigationBars = darkSystemBarIcons
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+        }
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -179,6 +220,7 @@ class MainActivity : Activity(), AppBridge.Host {
         }
         val loader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .addPathHandler("/media/", MediaPathHandler())
             .build()
         appView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? =
@@ -189,6 +231,11 @@ class MainActivity : Activity(), AppBridge.Host {
                 if (uri.scheme == "https" && uri.host == "appassets.androidplatform.net") return false
                 if (uri.scheme in setOf("http", "https")) openExternal(uri)
                 return true
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                applyInsetsToWeb()
             }
         }
         appView.webChromeClient = object : WebChromeClient() {
@@ -233,10 +280,53 @@ class MainActivity : Activity(), AppBridge.Host {
         appView.loadUrl("https://appassets.androidplatform.net/assets/app/index.html")
     }
 
+    /** Serves downloaded WhatsApp attachments from app-private storage without
+        exposing filesystem paths to web content. Only flat file names are allowed. */
+    private inner class MediaPathHandler : WebViewAssetLoader.PathHandler {
+        override fun handle(path: String): WebResourceResponse? {
+            val name = path.trimStart('/').substringBefore('?').substringBefore('#')
+            if (name.isBlank() || name.length > 160 || name.contains('/') || name.contains('\\') || name.contains("..")) return null
+            val file = File(File(filesDir, "clawlink-media"), name)
+            if (!file.isFile || file.length() <= 0L) return null
+            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
+            return try {
+                WebResourceResponse(
+                    mime,
+                    null,
+                    200,
+                    "OK",
+                    mapOf(
+                        "Cache-Control" to "private, max-age=86400",
+                        "Access-Control-Allow-Origin" to "https://appassets.androidplatform.net",
+                    ),
+                    FileInputStream(file),
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
     private fun openExternal(uri: Uri) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, uri))
         } catch (_: ActivityNotFoundException) {}
+    }
+
+    override fun createExportFile(filename: String, mimeType: String, content: String) {
+        runOnUiThread {
+            pendingExportContent = content
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = mimeType
+                putExtra(Intent.EXTRA_TITLE, filename)
+            }
+            try { startActivityForResult(intent, EXPORT_FILE_REQUEST) }
+            catch (_: ActivityNotFoundException) {
+                pendingExportContent = null
+                AppEvents.emit("exportResult", JSONObject().put("ok", false).put("message", "No file-save provider is available on this device."))
+            }
+        }
     }
 
     override fun chooseArchiveFolder() {
@@ -263,16 +353,39 @@ class MainActivity : Activity(), AppBridge.Host {
     }
 
     override fun setChatWallpaper(file: String) {
-        // Keep both Android system bars transparent so the app's shared chat
-        // wallpaper is continuous behind the status and navigation areas.
+        chatWallpaperAsset = file.trim()
+        chatWallpaperActive = chatWallpaperAsset.isNotBlank()
+    }
+
+    override fun setBarIcons(darkIcons: Boolean) {
+        if (darkSystemBarIcons == darkIcons) return
+        darkSystemBarIcons = darkIcons
         runOnUiThread {
-            window.statusBarColor = Color.TRANSPARENT
-            window.navigationBarColor = Color.TRANSPARENT
+            val backdrop = if (darkSystemBarIcons) Color.rgb(244, 246, 250) else Color.rgb(20, 20, 22)
+            window.setBackgroundDrawable(ColorDrawable(backdrop))
+            if (::rootFrame.isInitialized) rootFrame.setBackgroundColor(backdrop)
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                isAppearanceLightStatusBars = darkSystemBarIcons
+                isAppearanceLightNavigationBars = darkSystemBarIcons
+            }
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::appView.isInitialized) {
+            appView.evaluateJavascript(
+                "window.ClawLinkApp && window.ClawLinkApp.refreshAppearance && window.ClawLinkApp.refreshAppearance()",
+                null,
+            )
+        }
+        if (::rootFrame.isInitialized) rootFrame.requestApplyInsets()
     }
 
     override fun onResume() {
         super.onResume()
+        configureSystemBars()
+        if (::rootFrame.isInitialized) rootFrame.requestApplyInsets()
         if (::appView.isInitialized && !showingLive) {
             appView.onResume()
             appView.evaluateJavascript("window.ClawLinkApp && window.ClawLinkApp.setUsageActive(true)", null)
@@ -323,6 +436,17 @@ class MainActivity : Activity(), AppBridge.Host {
             val callback = appFileCallback
             appFileCallback = null
             callback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
+        } else if (requestCode == EXPORT_FILE_REQUEST) {
+            val content = pendingExportContent
+            pendingExportContent = null
+            if (resultCode == Activity.RESULT_OK && data?.data != null && content != null) {
+                val saved = runCatching {
+                    contentResolver.openOutputStream(data.data!!, "w")!!.bufferedWriter(Charsets.UTF_8).use { it.write(content) }
+                }.isSuccess
+                AppEvents.emit("exportResult", JSONObject().put("ok", saved).put("message", if (saved) "Export saved successfully." else "The export could not be written to that location."))
+            } else {
+                AppEvents.emit("exportResult", JSONObject().put("ok", false).put("cancelled", true).put("message", "Export cancelled."))
+            }
         } else if (requestCode == ARCHIVE_FOLDER_REQUEST && resultCode == Activity.RESULT_OK) {
             val uri = data?.data
             if (uri != null) {
@@ -339,6 +463,7 @@ class MainActivity : Activity(), AppBridge.Host {
     private companion object {
         const val APP_FILE_REQUEST = 4102
         const val ARCHIVE_FOLDER_REQUEST = 4103
+        const val EXPORT_FILE_REQUEST = 4104
     }
 
     @Deprecated("Deprecated in Java")

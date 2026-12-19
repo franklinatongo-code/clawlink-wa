@@ -64,6 +64,12 @@ object Llm {
                 is LlmResult.Success -> return result
                 is LlmResult.Failure -> {
                     lastFailure = result
+                    if (result.message.contains("rate-limit", true) || result.message.contains("quota", true)) {
+                        if (settings.fallbackModel.isNotBlank() && settings.fallbackModel != settings.model) {
+                            return request(settings.copy(model = settings.fallbackModel), apiKey, messages, systemOverride)
+                        }
+                        return result
+                    }
                     if (!result.retryable || attempt == 2) return result
                     try {
                         Thread.sleep(450L * (attempt + 1))
@@ -74,7 +80,54 @@ object Llm {
                 }
             }
         }
+        if (settings.fallbackModel.isNotBlank() && settings.fallbackModel != settings.model &&
+            (lastFailure.message.contains("rate-limit", true) || lastFailure.message.contains("quota", true))) {
+            return request(settings.copy(model = settings.fallbackModel), apiKey, messages, systemOverride)
+        }
         return lastFailure
+    }
+
+    /** Discover model IDs from an OpenAI-compatible provider's /models endpoint. */
+    fun listModels(chatUrl: String, apiKey: String): LlmResult {
+        if (!isValidEndpoint(chatUrl)) return LlmResult.Failure("Choose a valid HTTPS provider endpoint first.")
+        if (apiKey.isBlank() && !isLocalEndpoint(chatUrl)) return LlmResult.Failure("Enter your API key first.")
+        val normalizedChatUrl = chatUrl.trim().trimEnd('/')
+        // OpenCode Console exposes a shared model catalogue at /inference/v1/models,
+        // separate from its OpenAI-compatible chat-completions route.
+        val modelsUrl = if (normalizedChatUrl == "https://opencode.ai/inference/openai/v1/chat/completions") {
+            "https://opencode.ai/inference/v1/models"
+        } else {
+            normalizedChatUrl.substringBeforeLast("/chat/completions", normalizedChatUrl) + "/models"
+        }
+        var connection: HttpURLConnection? = null
+        return try {
+            val client = (URL(modelsUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"; connectTimeout = 12000; readTimeout = 20000
+                setRequestProperty("Accept", "application/json")
+                if (apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer $apiKey")
+            }
+            connection = client
+            val code = client.responseCode
+            if (code !in 200..299) return LlmResult.Failure(when (code) {
+                401, 403 -> "The provider rejected this API key. Check it and try again."
+                404 -> "This provider does not expose a compatible /models endpoint."
+                429 -> "The provider rate-limited model discovery. Try again shortly."
+                else -> "Model discovery failed with HTTP $code."
+            })
+            val root = JSONObject(client.inputStream.bufferedReader().use { it.readText() })
+            val data = root.optJSONArray("data") ?: root.optJSONArray("models")
+                ?: return LlmResult.Failure("The provider response did not contain a model list.")
+            val ids = JSONArray()
+            for (i in 0 until data.length()) {
+                val item = data.optJSONObject(i) ?: continue
+                val id = item.optString("id").ifBlank { item.optString("name") }.trim()
+                if (id.isNotBlank()) ids.put(id)
+            }
+            if (ids.length() == 0) LlmResult.Failure("The provider returned no selectable models.")
+            else LlmResult.Success(ids.toString())
+        } catch (e: Exception) {
+            LlmResult.Failure("Could not load models. Check the provider URL and network.")
+        } finally { connection?.disconnect() }
     }
 
     private fun request(
@@ -137,7 +190,7 @@ object Llm {
                     in 500..599 -> "The AI provider is temporarily unavailable."
                     else -> "AI request failed with HTTP $code."
                 }
-                return LlmResult.Failure(message, code == 429 || code in 500..599)
+                return LlmResult.Failure(message, code in 500..599)
             }
             val text = client.inputStream.bufferedReader().use { it.readText() }
             val content = parseContent(JSONObject(text))

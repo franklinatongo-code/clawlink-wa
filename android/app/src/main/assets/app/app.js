@@ -13,11 +13,16 @@
     logo: '<path d="M5 6.5A3.5 3.5 0 0 1 8.5 3h7A3.5 3.5 0 0 1 19 6.5v5a3.5 3.5 0 0 1-3.5 3.5H11l-4.2 4v-4.2A3.5 3.5 0 0 1 5 11.5Z"/><path d="M9 8.5h6M9 11.5h3.5"/><circle cx="18.3" cy="5" r="1.3" fill="currentColor" stroke="none"/>',
     chat: '<path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.3 9.3 0 0 1-3.8-.8L3 21l1.9-5.1A8.4 8.4 0 1 1 21 11.5Z"/>',
     sparkles: '<path d="m12 3 1.4 3.6L17 8l-3.6 1.4L12 13l-1.4-3.6L7 8l3.6-1.4L12 3Z"/><path d="m18.5 13 .9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1Z"/><path d="m5.5 14 .7 1.8 1.8.7-1.8.7L5.5 19l-.7-1.8-1.8-.7 1.8-.7.7-1.8Z"/>',
+    assistant: '<path d="m12 3 1.4 3.6L17 8l-3.6 1.4L12 13l-1.4-3.6L7 8l3.6-1.4L12 3Z"/><path d="m18.5 13 .9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1Z"/><path d="m5.5 14 .7 1.8 1.8.7-1.8.7L5.5 19l-.7-1.8-1.8-.7 1.8-.7.7-1.8Z"/>',
+    bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>',
+    briefcase: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18"/>',
+    database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>',
     whatsapp: '<path d="M20.5 11.7a8.5 8.5 0 0 1-12.6 7.5L3 21l1.8-4.8a8.5 8.5 0 1 1 15.7-4.5Z"/><path d="M8.4 7.8c.2-.4.4-.4.7-.4h.4c.2 0 .4.1.5.4l.8 1.8c.1.2 0 .4-.1.6l-.6.7c-.1.2-.2.3 0 .6.5.8 1.2 1.5 2.1 1.9.3.1.4.1.6-.1l.7-.8c.2-.2.3-.2.6-.1l1.7.8c.3.1.4.2.4.4 0 .2 0 .9-.4 1.4-.4.5-1.2 1-2 1-1 0-2.5-.5-4.1-2-1.3-1.2-2.2-2.7-2.4-3.6-.2-.9.2-1.9.6-2.3.2-.2.3-.2.5-.3Z" fill="currentColor" stroke="none"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
     edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/>',
     "chevron-right": '<path d="m9 18 6-6-6-6"/>',
+    "chevron-left": '<path d="m15 18-6-6 6-6"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
     lock: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
@@ -103,7 +108,7 @@
     version: "2.0.0",
     state: { connection: "CONNECTED", detail: "Linked and listening for messages", networkAvailable: true, hasSession: true, lastConnectedAt: ago(3), engineStartedAt: ago(180) },
     settings: {
-      automationEnabled: true, directScope: "NEW", groupScope: "MENTIONS", replyToBacklog: false,
+      aiEnabled: true, automationEnabled: true, directScope: "NEW", groupScope: "MENTIONS", replyToBacklog: false,
       backgroundSync: true, wakeLock: true, messageSound: true, sentSound: false, vibration: true,
       quietHours: false, quietStart: "22:00", quietEnd: "07:00", theme: "DARK", accent: "BLUE",
       compact: false, baseUrl: "https://api.openai.com/v1/chat/completions", model: "gpt-4o-mini",
@@ -199,7 +204,10 @@
     if (bridge) {
       const data = parseJson(nativeCall("getSnapshot"), null);
       if (!data) { toast("ClawLink could not load its local data.", "error"); return; }
-      state.chats = Array.isArray(data.chats) ? data.chats : [];
+      state.chats = Array.isArray(data.chats) ? data.chats.map((chat) => ({
+        ...chat,
+        isChannel: Boolean(chat.isChannel || chat.type === "channel" || String(chat.id || "").endsWith("@newsletter")),
+      })) : [];
       state.settings = data.settings || state.settings;
       state.connection = data.state || state.connection;
       state.stats = data.stats || state.stats;
@@ -227,6 +235,9 @@
 
   function refreshSnapshot() {
     loadSnapshot();
+    // A restored WebView may retain a wallpaper-mode native bar from the last
+    // conversation. Start on the app canvas; selecting a chat reapplies its wallpaper.
+    nativeCall("setChatWallpaper", "");
     if (localStorage.getItem("clawlink-dark-blue-default-v1") !== "applied") {
       const appearance = { theme: "DARK", accent: "BLUE" };
       state.settings = { ...state.settings, ...appearance };
@@ -247,6 +258,18 @@
     updateUnread();
   }
 
+  function setBarIconMode(darkIcons) {
+    const dark = Boolean(darkIcons);
+    document.documentElement.dataset.barIcons = dark ? "dark" : "light";
+    nativeCall("setBarIcons", dark);
+  }
+
+  function syncSystemBarIcons() {
+    // Android's transparent bars overlay the WebView; icon contrast follows the
+    // active screen theme (light theme uses dark icons, dark theme light icons).
+    setBarIconMode(document.documentElement.dataset.theme === "LIGHT");
+  }
+
   function applyAppearance() {
     const root = document.documentElement;
     const theme = state.settings.theme || "DARK";
@@ -254,14 +277,43 @@
     root.dataset.theme = dark ? "DARK" : "LIGHT";
     root.dataset.accent = state.settings.accent || "BLUE";
     root.dataset.compact = state.settings.compact ? "true" : "false";
+    syncSystemBarIcons();
     applyWallpaperToConversation();
   }
 
+  function setSystemInsets(top, bottom, keyboard) {
+    const style = document.documentElement.style;
+    const kb = Math.max(0, Number(keyboard) || 0);
+    style.setProperty("--android-status-inset", `${Math.max(0, Number(top) || 0)}px`);
+    style.setProperty("--android-nav-inset", `${Math.max(0, Number(bottom) || 0)}px`);
+    style.setProperty("--android-keyboard-inset", `${kb}px`);
+    document.documentElement.dataset.keyboardOpen = kb > 0 ? "true" : "false";
+  }
+
+  function initialsForName(name) {
+    // WhatsApp names may contain combining marks, emoji and direction marks.
+    // Use grapheme clusters so fallback avatars never split a visible letter.
+    const clean = String(name || "").normalize("NFKC")
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, "")
+      .trim();
+    if (!clean) return "";
+    const graphemes = (value) => {
+      if (typeof Intl !== "undefined" && Intl.Segmenter) {
+        return Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(value), item => item.segment);
+      }
+      return Array.from(value);
+    };
+    const firstLetterOrNumber = (value) => graphemes(value).find(part => /[\p{L}\p{N}]/u.test(part)) || "";
+    const words = clean.split(/\s+/).filter(Boolean);
+    const wordInitials = words.map(firstLetterOrNumber).filter(Boolean);
+    const result = wordInitials.length > 1
+      ? wordInitials[0] + wordInitials[wordInitials.length - 1]
+      : graphemes(clean).filter(part => /[\p{L}\p{N}]/u.test(part)).slice(0, 2).join("");
+    return result.toLocaleUpperCase();
+  }
+
   function initials(name) {
-    const parts = String(name || "").trim().split(/\s+/).filter(Boolean)
-      .map(part => Array.from(part).find(char => /\p{L}/u.test(char))).filter(Boolean);
-    if (!parts.length) return "";
-    return (parts.length > 1 ? parts[0] + parts[parts.length - 1] : Array.from(parts[0]).slice(0, 2).join("")).toUpperCase();
+    return initialsForName(name);
   }
 
   function avatarColor(name) {
@@ -271,11 +323,50 @@
     return palette[Math.abs(hash) % palette.length];
   }
 
+  function defaultAvatarSource() {
+    const selected = String(state.settings.defaultAvatar || "");
+    if (/^data:image\/(?:jpeg|png|webp);base64,/i.test(selected)) return selected;
+    if (selected.startsWith("template:")) return `profile-templates/${encodeURIComponent(selected.slice(9))}`;
+    return "profile-default.jpg";
+  }
+
   function avatar(chat, extra = "") {
-    const picture = chat.avatarData ? `<img class="avatar-photo" src="${esc(chat.avatarData)}" alt="" loading="lazy" decoding="async" onerror="this.style.display='none'">` : "";
-    const label = initials(chat.name);
-    const fallback = label || `<span class="avatar-fallback-icon" aria-label="No profile photo">${iconSvg("user")}</span>`;
+    const fallback = `<img class="avatar-placeholder" src="${esc(defaultAvatarSource())}" alt="" loading="lazy" decoding="async">`;
+    const picture = chat.avatarData ? `<img class="avatar-photo" src="${esc(chat.avatarData)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : "";
     return `<span class="avatar ${chat.isGroup ? "group" : ""} ${extra}" data-chat-avatar="${esc(chat.id)}" style="--avatar:${avatarColor(chat.name)}">${fallback}${picture}</span>`;
+  }
+
+  function renderProfileSettings() {
+    const preview = $("#default-avatar-preview");
+    if (preview) preview.src = defaultAvatarSource();
+    const label = $("#default-avatar-label");
+    if (label) {
+      const selected = String(state.settings.defaultAvatar || "");
+      label.textContent = selected.startsWith("data:image/") ? "Custom image" : selected.startsWith("template:") ? `Template ${selected.match(/template-(\d+)/)?.[1] || ""}` : "ClawLink default";
+    }
+    $$("[data-profile-template]").forEach(button => button.classList.toggle("active", state.settings.defaultAvatar === `template:${button.dataset.profileTemplate}`));
+  }
+
+  function imageAsProfileData(file) {
+    return new Promise((resolve, reject) => {
+      if (!file || !file.type.startsWith("image/")) return reject(new Error("Choose an image file."));
+      if (file.size > 8 * 1024 * 1024) return reject(new Error("Choose an image smaller than 8 MB."));
+      const reader = new FileReader();
+      reader.onload = () => {
+        const image = new Image();
+        image.onload = () => {
+          const side = Math.min(image.naturalWidth, image.naturalHeight);
+          const sx = (image.naturalWidth - side) / 2, sy = (image.naturalHeight - side) / 2;
+          const canvas = document.createElement("canvas"); canvas.width = 320; canvas.height = 320;
+          canvas.getContext("2d").drawImage(image, sx, sy, side, side, 0, 0, 320, 320);
+          resolve(canvas.toDataURL("image/jpeg", 0.78));
+        };
+        image.onerror = () => reject(new Error("That image could not be opened."));
+        image.src = String(reader.result || "");
+      };
+      reader.onerror = () => reject(new Error("That image could not be read."));
+      reader.readAsDataURL(file);
+    });
   }
 
   function timeLabel(timestamp) {
@@ -356,6 +447,9 @@
   }
 
   function renderChats() {
+    // The chat-list surface uses the app canvas, not the conversation wallpaper.
+    // Clear any stale native wallpaper tint when the list is visible.
+    if (!$("#page-chats")?.classList.contains("chat-open")) nativeCall("setChatWallpaper", "");
     const list = $("#chat-list");
     if (!list) return;
     renderCustomFilters();
@@ -431,17 +525,31 @@
     updateUnread();
   }
 
+  function safeInlineMediaUrl(value) {
+    if (typeof value !== "string") return "";
+    return /^(https:\/\/appassets\.androidplatform\.net\/media\/|https:\/\/(?:pps|mmg)\.whatsapp\.net\/|blob:|data:(?:image|audio|video)\/)/i.test(value) ? value : "";
+  }
+
   function messageMedia(message) {
     if (!message.type || message.type === "chat") return "";
-    const mediaUrl = typeof message.mediaUrl === "string" && /^(https:\/\/|blob:|data:(image|audio|video)\/)/i.test(message.mediaUrl) ? message.mediaUrl : "";
+    const mediaUrl = safeInlineMediaUrl(message.mediaUrl);
     const labels = { image: "Photo", video: "Video", ptt: "Voice message", audio: "Audio", document: "Document", sticker: "Sticker" };
     const icons = { image: "image", video: "video", ptt: "mic", audio: "mic", document: "file", sticker: "image" };
     const name = esc(message.filename || message.mediaDesc || labels[message.type] || "Attachment");
-    if (mediaUrl && ["image", "sticker"].includes(message.type)) return `<a class="message-media-image" href="${mediaUrl}" target="_blank" rel="noopener"><img src="${mediaUrl}" alt="${name}" loading="lazy"></a>`;
-    if (mediaUrl && message.type === "video") return `<video class="message-media-player" controls playsinline preload="metadata" src="${mediaUrl}"></video>`;
-    if (mediaUrl && ["ptt", "audio"].includes(message.type)) return `<audio class="message-media-player" controls preload="metadata" src="${mediaUrl}"></audio>`;
-    if (mediaUrl && message.type === "document") return `<a class="message-document" href="${mediaUrl}" target="_blank" rel="noopener" download="${name}">${iconSvg("file")}${name}</a>`;
+    if (mediaUrl && message.type === "sticker") return `<div class="message-sticker-wrap"><a class="message-media-image" href="${esc(mediaUrl)}" data-open-media="${esc(mediaUrl)}"><img src="${esc(mediaUrl)}" alt="${name}" loading="lazy"></a><button class="save-message-sticker" type="button" data-save-sticker-url="${esc(mediaUrl)}" data-save-sticker-name="${name}">＋ Save sticker</button></div>`;
+    if (mediaUrl && message.type === "image") return `<a class="message-media-image" href="${esc(mediaUrl)}" data-open-media="${esc(mediaUrl)}"><img src="${esc(mediaUrl)}" alt="${name}" loading="lazy"></a>`;
+    if (mediaUrl && message.type === "video") return `<video class="message-media-player" controls playsinline preload="metadata" src="${esc(mediaUrl)}"></video>`;
+    if (mediaUrl && ["ptt", "audio"].includes(message.type)) return `<audio class="message-media-player" controls preload="metadata" src="${esc(mediaUrl)}"></audio>`;
+    if (mediaUrl && message.type === "document") return `<a class="message-document" href="${esc(mediaUrl)}" data-open-media="${esc(mediaUrl)}" download="${name}">${iconSvg("file")}<span>${name}</span></a>`;
     return `<span class="media-placeholder">${iconSvg(icons[message.type] || "file")}${name}</span>`;
+  }
+
+  function senderAvatarUrl(value) {
+    return typeof value === "string" && /^(data:image\/(?:jpeg|png|webp);base64,|https:\/\/(?:pps|mmg)\.whatsapp\.net\/)/i.test(value) ? value : "";
+  }
+
+  function initialsFor(name) {
+    return initialsForName(String(name || "").replace(/^\+/, "")) || "?";
   }
 
   function renderMessages(chat) {
@@ -456,11 +564,179 @@
       const divider = day !== lastDay ? `<div class="day-divider"><span>${esc(day)}</span></div>` : "";
       lastDay = day;
       const own = Boolean(message.fromMe);
-      const sender = chat.isGroup && !own && message.sender ? `<div class="message-sender">${esc(message.sender)}</div>` : "";
-      const body = message.body ? `<div class="message-text">${esc(message.body)}</div>` : messageMedia(message);
-      return `${divider}<div class="message-row ${own ? "own" : ""}"><div class="message-bubble">${sender}${body}<div class="message-meta"><span>${message.pending ? "Sending…" : esc(fullTime(message.timestamp))}</span>${own && !message.pending ? `<span data-icon="doublecheck"></span>` : ""}</div></div></div>`;
+      const media = messageMedia(message);
+      const body = media + (message.body ? `<div class="message-text">${esc(message.body)}</div>` : "");
+      const meta = `<div class="message-meta"><span>${message.pending ? "Sending…" : esc(fullTime(message.timestamp))}</span>${own && !message.pending ? `<span data-icon="doublecheck"></span>` : ""}</div>`;
+      if (chat.isGroup && !own) {
+        const senderName = String(message.sender || message.senderPhone || "Group participant");
+        const avatarUrl = senderAvatarUrl(message.senderAvatar);
+        const phoneTitle = message.senderPhone && message.senderPhone !== senderName ? ` title="${esc(message.senderPhone)}"` : "";
+        const avatarHtml = `<span class="message-sender-avatar" aria-hidden="true"><img class="sender-avatar-placeholder" src="${esc(defaultAvatarSource())}" alt="" loading="lazy">${avatarUrl ? `<img src="${esc(avatarUrl)}" alt="" loading="lazy" onerror="this.remove()">` : ""}</span>`;
+        return `${divider}<div class="message-row group-incoming">${avatarHtml}<div class="message-stack"><div class="message-sender"${phoneTitle}>${esc(senderName)}</div><div class="message-bubble">${body}${meta}</div></div></div>`;
+      }
+      return `${divider}<div class="message-row ${own ? "own" : ""}"><div class="message-bubble">${body}${meta}</div></div>`;
     }).join("") + (state.typing[chat.id] ? '<div class="typing-indicator" aria-live="polite"><span class="typing-bubble"><i></i><i></i><i></i></span><span>typing…</span></div>' : "");
   }
+
+  function updateVisibleConversationMessages() {
+    const scroll = $("#message-scroll");
+    const chat = state.chats.find((item) => item.id === state.selectedId);
+    if (!scroll || !chat) return;
+    const wasAtBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 48;
+    const previousTop = scroll.scrollTop;
+    scroll.innerHTML = renderMessages(chat);
+    scroll.scrollTop = wasAtBottom ? scroll.scrollHeight : Math.min(previousTop, scroll.scrollHeight);
+  }
+
+  // Messages dissolve into pixel embers just above the composer dock, inspired
+  // by the burning conveyor edge on codewithemmy.com. The CSS mask on
+  // #message-scroll hides bubbles before they reach the input; this canvas adds
+  // the heat glow and rising embers where bubbles cross the burn zone.
+  const chatIncinerator = (() => {
+    const COLORS = ["#FF4A12", "#FF6A1C", "#FF8A3D", "#FFB06A", "#FFD9B5"];
+    let canvas = null;
+    let ctx = null;
+    let zoneEl = null;
+    let raf = 0;
+    let idleTimer = 0;
+    let last = 0;
+    let particles = [];
+    let budget = 0;
+    let width = 0;
+    let height = 0;
+    let reduced = false;
+
+    function stop() {
+      if (raf) cancelAnimationFrame(raf);
+      if (idleTimer) clearTimeout(idleTimer);
+      raf = 0; idleTimer = 0; particles = []; budget = 0;
+      zoneEl?.classList.remove("active");
+    }
+
+    function resize() {
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      width = rect.width;
+      height = rect.height;
+      if (width <= 0 || height <= 0) return;
+      const dpr = Math.min(1.6, window.devicePixelRatio || 1);
+      const w = Math.max(1, Math.round(width * dpr));
+      const h = Math.max(1, Math.round(height * dpr));
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      ctx = canvas.getContext("2d");
+      if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function bubblesInZone() {
+      const scroll = $("#message-scroll");
+      if (!scroll || !canvas) return [];
+      const zone = canvas.getBoundingClientRect();
+      if (zone.height <= 0) return [];
+      const result = [];
+      for (const node of scroll.querySelectorAll(".message-bubble")) {
+        const r = node.getBoundingClientRect();
+        if (r.bottom <= zone.top + 2 || r.top >= zone.bottom) continue;
+        const top = Math.max(r.top, zone.top);
+        const bottom = Math.min(r.bottom, zone.bottom);
+        if (bottom - top < 2) continue;
+        result.push({ left: r.left, right: r.right, top, bottom, zoneLeft: zone.left, zoneTop: zone.top });
+      }
+      return result;
+    }
+
+    function scheduleIdle() {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        idleTimer = 0;
+        last = performance.now();
+        raf = requestAnimationFrame(frame);
+      }, 80);
+    }
+
+    function frame(now) {
+      raf = 0;
+      if (!canvas || !canvas.isConnected || !$("#app-shell.chat-open")) { stop(); return; }
+      if (!ctx) resize();
+      if (!ctx || width <= 0 || height <= 0) { resize(); scheduleIdle(); return; }
+      const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+      last = now;
+      const bubbles = bubblesInZone();
+      const active = bubbles.length > 0;
+      zoneEl?.classList.toggle("active", active);
+
+      if (active && !reduced) {
+        let span = 0;
+        let depth = 0;
+        for (const b of bubbles) {
+          span += Math.max(0, b.right - b.left);
+          depth += Math.min(1, (b.bottom - b.top) / Math.max(1, height));
+        }
+        const rate = Math.min(190, 48 + span * 0.32 * Math.min(1.7, Math.max(1, depth * bubbles.length)));
+        budget = Math.min(5, budget + rate * dt);
+        while (budget >= 1 && particles.length < 170) {
+          budget -= 1;
+          const b = bubbles[Math.floor(Math.random() * bubbles.length)];
+          const yWorld = b.bottom - Math.random() * Math.min(38, b.bottom - b.top);
+          const xWorld = b.left + Math.random() * Math.max(1, b.right - b.left);
+          const maxLife = 0.34 + Math.random() * 0.62;
+          particles.push({
+            x: xWorld - b.zoneLeft,
+            y: yWorld - b.zoneTop,
+            vx: (Math.random() - 0.5) * 26,
+            vy: -22 - Math.random() * 58,
+            life: maxLife,
+            maxLife,
+            size: 1.2 + Math.random() * 2.4,
+            color: COLORS[Math.floor(Math.random() * COLORS.length)],
+            square: Math.random() > 0.35,
+          });
+        }
+      }
+      if (!active) budget = 0;
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.life -= dt;
+        if (p.life <= 0) { particles.splice(i, 1); continue; }
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vy -= 26 * dt;
+        p.vx *= 1 - Math.min(1, 0.7 * dt);
+      }
+
+      ctx.clearRect(0, 0, width, height);
+      for (const p of particles) {
+        const ratio = p.life / p.maxLife;
+        ctx.globalAlpha = Math.max(0, Math.min(1, ratio * 1.8));
+        ctx.fillStyle = p.color;
+        const size = p.size * (0.55 + 0.45 * ratio);
+        if (p.square) ctx.fillRect(p.x, p.y, size, size);
+        else {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, size * 0.55, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+
+      if (!active && particles.length === 0) scheduleIdle();
+      else raf = requestAnimationFrame(frame);
+    }
+
+    function start() {
+      stop();
+      zoneEl = $("#chat-incinerator");
+      canvas = $("#chat-incinerator-canvas");
+      if (!zoneEl || !canvas) return;
+      reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      resize();
+      last = performance.now();
+      raf = requestAnimationFrame(frame);
+    }
+
+    window.addEventListener("resize", () => { if (canvas?.isConnected) resize(); });
+    return { start, stop, refresh: resize };
+  })();
 
   function renderConversation() {
     const pane = $("#conversation-pane");
@@ -474,6 +750,7 @@
     const selectionEnd = previousInput?.selectionEnd ?? selectionStart;
     const chat = state.chats.find((item) => item.id === state.selectedId);
     if (!chat) {
+      chatIncinerator.stop();
       pane.innerHTML = `<div class="conversation-empty"><div class="empty-conversation-content">
         <div class="empty-illustration" data-icon="chat"></div>
         <h2>Your conversations,<br>with a little more intelligence.</h2>
@@ -488,7 +765,6 @@
     const aiOn = chat.aiMode === "ALWAYS";
     pane.innerHTML = `<div class="conversation-header conversation-floating-controls">
       ${avatar(chat)}
-      <button class="icon-button mobile-back" id="chat-back" aria-label="Back to conversations">${iconSvg("arrow-left")}</button>
       <div class="conversation-actions">
         <button class="ai-control ${aiOn ? "active" : ""}" id="chat-ai-toggle" aria-pressed="${aiOn}" title="${aiOn ? "AI replies on for this chat" : "AI replies off for this chat"}">${iconSvg("sparkles")}<span>${aiOn ? "AI on" : "AI off"}</span></button>
         <button class="icon-button open-live-action" id="chat-open-live" aria-label="Open this chat in WhatsApp" title="Open in WhatsApp">${iconSvg("external")}</button>
@@ -496,13 +772,14 @@
       </div>
     </div>
     <div class="message-scroll" id="message-scroll">${renderMessages(chat)}</div>
+    <div class="chat-incinerator" id="chat-incinerator" aria-hidden="true"><canvas id="chat-incinerator-canvas"></canvas></div>
 `;
     renderChatDock(chat);
     hydrateIcons(pane);
     const scroll = $("#message-scroll");
     if (scroll) scroll.scrollTop = wasAtBottom ? scroll.scrollHeight : Math.min(previousScrollTop, scroll.scrollHeight);
     applyWallpaperToConversation();
-    $("#chat-back")?.addEventListener("click", closeConversation);
+    chatIncinerator.start();
     $("#chat-ai-toggle")?.addEventListener("click", () => toggleChatAi(chat));
     $("#chat-open-live")?.addEventListener("click", () => openLive(chat.id));
     $("#chat-more")?.addEventListener("click", () => openChatMenu(chat.id));
@@ -513,22 +790,191 @@
     }
   }
 
+  const STICKER_DB_NAME = "clawlink-sticker-library";
+  const ONLINE_STICKERS = [
+    ["1F604","Happy"],["1F602","Laughing"],["1F970","Love"],["1F929","Starstruck"],
+    ["1F62D","Crying"],["1F621","Angry"],["1F914","Thinking"],["1F44D","Thumbs up"],
+    ["1F64F","Thanks"],["1F525","Fire"],["1F389","Celebrate"],["1F973","Party"],
+    ["1F43C","Panda"],["1F431","Cat"],["1F98A","Fox"],
+    ["1F984","Unicorn"],["1F680","Rocket"],["1F4AF","Hundred"],["2764","Heart"],
+    ["1F31F","Sparkle"],["1F64C","Praise"],["1F4AA","Strong"],["1F60E","Cool"]
+  ];
+  let stickerPickerChatId = "";
+  let stickerPickerTab = "saved";
+  let stickerPickerBusy = false;
+  let stickerSearch = "";
+  const EMOJI_GROUPS = { Smileys: "😀 😃 😄 😁 😆 😅 😂 🙂 🙃 🫠 😉 😊 😇 🥰 😍 🤩 😘 😗 ☺️ 😚 😙 🥲 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🫢 🫣 🤫 🤔 🫡 🤐 🤨 😐 😑 😶 🫥 😏 😒 🙄 😬 😮‍💨 🤥 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🤧 🥵 🥶 🥴 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 🫤 😟 🙁 ☹️ 😮 😯 😲 😳 🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 👿 💀 ☠️ 💩 🤡 👹 👺 👻 👽 👾 🤖 🎃".split(" "), People: "👋 🤚 🖐️ ✋ 🖖 🫱 🫲 🫳 🫴 👌 🤌 🤏 ✌️ 🤞 🫰 🤟 🤘 🤙 👈 👉 👆 🖕 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 🫶 👐 🤲 🙏 💪 🦾 🦿 🦵 🦶 👂 🦻 👃 🧠 🫀 🫁 👀 👁️ 👅 👄".split(" "), Nature: "🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🙈 🙉 🙊 🐔 🐧 🐦 🐤 🦆 🦅 🦉 🦇 🐺 🐗 🐴 🦄 🐝 🪱 🦋 🐌 🐞 🐜 🪲 🕷️ 🦂 🐢 🐍 🦎 🦖 🦕 🐙 🦑 🦐 🦞 🦀 🐡 🐠 🐟 🐬 🐳 🦈 🐊 🐅 🐆 🦓 🦍 🦧 🐘 🦛 🦏 🐪 🦒 🦘 🦬 🐄 🐎 🐖 🐑 🐐 🦌 🐕 🐈 🐓 🦃 🦚 🦜 🐇 🦔".split(" "), Symbols: "❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝 💟 💯 🔥 ✨ ⭐ 🌟 💫 ⚡ ☀️ 🌈 ☁️ ❄️ ☃️ ☂️ ☔ 💧 🌊".split(" ") };
+  let recentEmojis = JSON.parse(localStorage.getItem("clawlink-recent-emojis") || "[]");
+
+  function openStickerDb() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) return reject(new Error("Local sticker storage is unavailable."));
+      const request = indexedDB.open(STICKER_DB_NAME, 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains("stickers")) request.result.createObjectStore("stickers", {keyPath:"id"});
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(new Error("Could not open your sticker library."));
+    });
+  }
+  async function listSavedStickers() {
+    const db = await openStickerDb();
+    return new Promise((resolve, reject) => {
+      const req = db.transaction("stickers","readonly").objectStore("stickers").getAll();
+      req.onsuccess = () => { db.close(); resolve((req.result||[]).sort((a,b)=>(b.savedAt||0)-(a.savedAt||0))); };
+      req.onerror = () => { db.close(); reject(req.error); };
+    });
+  }
+  async function saveStickerRecord(record) {
+    const db = await openStickerDb();
+    return new Promise((resolve,reject) => {
+      const tx=db.transaction("stickers","readwrite");
+      tx.objectStore("stickers").put({...record,savedAt:Date.now()});
+      tx.oncomplete=()=>{db.close();resolve(true);};
+      tx.onerror=()=>{db.close();reject(new Error("Could not save this sticker."));};
+    });
+  }
+  async function deleteStickerRecord(id) {
+    const db=await openStickerDb();
+    return new Promise((resolve,reject)=>{
+      const tx=db.transaction("stickers","readwrite"); tx.objectStore("stickers").delete(id);
+      tx.oncomplete=()=>{db.close();resolve(true);}; tx.onerror=()=>{db.close();reject(tx.error);};
+    });
+  }
+  async function saveIncomingSticker(url, name) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("Could not load this sticker from the conversation.");
+    const blob = await response.blob();
+    if (!blob.type.startsWith("image/") || blob.size > 8 * 1024 * 1024) throw new Error("This sticker is not a supported image or is too large.");
+    await saveStickerRecord({ id: `chat-${uid()}`, name: name || "Saved WhatsApp sticker", blob, mime: blob.type, source: "conversation" });
+    toast("Sticker saved to your local library.");
+  }
+
+  function blobDataUrl(blob) {
+    return new Promise((resolve,reject)=>{
+      const reader=new FileReader(); reader.onload=()=>resolve(String(reader.result||""));
+      reader.onerror=()=>reject(new Error("Sticker image could not be read.")); reader.readAsDataURL(blob);
+    });
+  }
+  async function sendStickerBlob(chatId,blob,filename,caption) {
+    if (!bridge) throw new Error("Sticker sending is available in the Android app.");
+    if (!blob || blob.size>8*1024*1024) throw new Error("Choose a sticker smaller than 8 MB.");
+    const result=parseJson(nativeCall("sendMedia",chatId,await blobDataUrl(blob),filename||"sticker.webp","",false,true),null);
+    if (!result || result.error) throw new Error(result.error||"WhatsApp could not send this sticker.");
+    toast("Sticker queued for WhatsApp.");
+  }
+  function onlineStickerItems() {
+    return ONLINE_STICKERS.map(([code,name])=>({id:"openmoji-"+code,name,code,url: "https://cdn.jsdelivr.net/gh/hfg-gmuend/openmoji@latest/color/618x618/" + code + ".png"}));
+  }
+  function stickerTile(item,mode) {
+    const actions=mode==="saved"
+      ? `<button class="sticker-send" data-sticker-send="${esc(item.id)}">Send</button><button class="sticker-remove" data-sticker-remove="${esc(item.id)}" aria-label="Remove ${esc(item.name)}">× </button>`
+      : `<button class="sticker-save" data-sticker-save="${esc(item.id)}">Save</button><button class="sticker-send" data-sticker-online-send="${esc(item.id)}">Send</button>`;
+    return `<article class="sticker-tile"><div class="sticker-art"><img src="${esc(item.preview||item.url)}" alt="${esc(item.name)}" loading="lazy"></div><div class="sticker-tile-footer"><span>${esc(item.name)}</span><div>${actions}</div></div></article>`;
+  }
+  async function renderStickerGrid() {
+    const grid=$("#sticker-grid"); if(!grid) return;
+    grid.classList.remove("emoji-grid"); grid.innerHTML='<div class="sticker-empty">Loading stickers…</div>';
+    try {
+      if(stickerPickerTab==="saved") {
+        const items=await listSavedStickers();
+        const filtered=items.filter(item=>(item.name||"").toLowerCase().includes(stickerSearch.toLowerCase()));
+        grid.innerHTML=filtered.length?filtered.map(item=>stickerTile({...item,preview:URL.createObjectURL(item.blob)},"saved")).join(""):'<div class="sticker-empty">No saved stickers. Add one from your device or browse online.</div>';
+      } else { const filtered=onlineStickerItems().filter(item=>(item.name+" "+item.code).toLowerCase().includes(stickerSearch.toLowerCase())); grid.innerHTML=filtered.map(item=>stickerTile(item,"online")).join("") || '<div class="sticker-empty">No matching stickers.</div>'; }
+    } catch(error) { grid.innerHTML=`<div class="sticker-empty">${esc(error.message||"Sticker library unavailable.")}</div>`; }
+  }
+  function openStickerPicker(chat) {
+    stickerPickerChatId=chat.id; stickerPickerTab="saved"; $("#sticker-picker")?.remove();
+    document.body.insertAdjacentHTML("beforeend",`
+      <div class="sticker-picker-backdrop" id="sticker-picker" role="dialog" aria-modal="true" aria-label="Sticker library">
+        <section class="sticker-picker-sheet">
+          <header class="sticker-picker-header"><div><strong>Stickers</strong><small>Your collection stays on this device.</small></div><button id="sticker-picker-close" aria-label="Close stickers">×</button></header>
+          <nav class="sticker-picker-tabs"><button class="active" data-sticker-tab="saved">Saved</button><button data-sticker-tab="online">Online</button><button data-sticker-tab="emoji">Emoji</button><button id="sticker-add-local">＋ Add</button></nav>
+          <input id="sticker-search" class="sticker-search" type="search" placeholder="Search stickers or emojis" autocomplete="off">
+          <div class="sticker-grid" id="sticker-grid"></div>
+          <p class="sticker-credit">Online sticker artwork: OpenMoji (CC BY-SA 4.0). Saved stickers remain available offline.</p>
+          <input id="sticker-local-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+        </section>
+      </div>`);
+    const picker=$("#sticker-picker");
+    $("#sticker-picker-close")?.addEventListener("click",()=>picker.remove());
+    picker?.addEventListener("click",event=>{if(event.target===picker)picker.remove();});
+    $$("[data-sticker-tab]",picker).forEach(button=>button.addEventListener("click",()=>{
+      stickerPickerTab=button.dataset.stickerTab;
+      stickerSearch=""; const search=$("#sticker-search",picker); if(search)search.value="";
+      $$("[data-sticker-tab]",picker).forEach(tab=>tab.classList.toggle("active",tab===button));
+      if(stickerPickerTab==="emoji")renderEmojiGrid();else renderStickerGrid();
+    }));
+    $("#sticker-add-local")?.addEventListener("click",()=>$("#sticker-local-file")?.click());
+    $("#sticker-search")?.addEventListener("input",event=>{stickerSearch=event.target.value; if(stickerPickerTab==="emoji")renderEmojiGrid(); else renderStickerGrid();});
+    function renderEmojiGrid(){const grid=$("#sticker-grid",picker);if(!grid)return;const groups=stickerSearch?Object.entries(EMOJI_GROUPS).map(([name,items])=>[name,items.filter(e=>e.includes(stickerSearch))]).filter(x=>x[1].length):[["Recently used",recentEmojis],...Object.entries(EMOJI_GROUPS)];grid.classList.add("emoji-grid");grid.innerHTML=groups.map(([name,items])=>"<section class=\"emoji-group\"><h4>"+esc(name)+"</h4><div>"+items.map(e=>"<button type=\"button\" class=\"emoji-choice\" data-emoji=\""+esc(e)+"\">"+e+"</button>").join("")+"</div></section>").join("")||"<div class=\"sticker-empty\">No matching emoji.</div>";}
+    $("#sticker-local-file")?.addEventListener("change",async event=>{
+      const file=event.target.files?.[0]; if(!file)return;
+      if(!file.type.startsWith("image/")||file.size>8*1024*1024){toast("Choose an image sticker smaller than 8 MB.","error");event.target.value="";return;}
+      try {
+        await saveStickerRecord({id:`local-${uid()}`,name:file.name||"My sticker",blob:file,mime:file.type,source:"device"});
+        stickerPickerTab="saved"; $$("[data-sticker-tab]",picker).forEach(tab=>tab.classList.toggle("active",tab.dataset.stickerTab==="saved"));
+        await renderStickerGrid(); toast("Sticker saved to your local library.");
+      } catch(error){toast(error.message||"Could not save sticker.","error");}
+      event.target.value="";
+    });
+    $("#sticker-grid")?.addEventListener("click",async event=>{
+      const emoji=event.target.closest("[data-emoji]"); if(emoji){const value=emoji.dataset.emoji;recentEmojis=[value,...recentEmojis.filter(x=>x!==value)].slice(0,32);localStorage.setItem("clawlink-recent-emojis",JSON.stringify(recentEmojis));const input=$("#chat-input");if(input){const start=input.selectionStart??input.value.length,end=input.selectionEnd??input.value.length;input.value=input.value.slice(0,start)+value+input.value.slice(end);input.setSelectionRange(start+value.length,start+value.length);input.dispatchEvent(new Event("input",{bubbles:true}));input.focus();}return;}
+      const send=event.target.closest("[data-sticker-send]");
+      const remove=event.target.closest("[data-sticker-remove]");
+      const save=event.target.closest("[data-sticker-save]");
+      const onlineSend=event.target.closest("[data-sticker-online-send]");
+      if(stickerPickerBusy)return;
+      try {
+        if(send){
+          stickerPickerBusy=true;
+          const item=(await listSavedStickers()).find(x=>x.id===send.dataset.stickerSend);
+          if(!item)throw new Error("Saved sticker is unavailable.");
+          await sendStickerBlob(stickerPickerChatId,item.blob,item.name,$("#chat-input")?.value.trim()||""); picker.remove();
+        } else if(remove){await deleteStickerRecord(remove.dataset.stickerRemove);await renderStickerGrid();}
+        else if(save||onlineSend){
+          stickerPickerBusy=true;
+          const item=onlineStickerItems().find(x=>x.id===(save||onlineSend).dataset[save?"stickerSave":"stickerOnlineSend"]);
+          if(!item)throw new Error("Sticker not found.");
+          const response=await fetch(item.url); if(!response.ok)throw new Error("Could not download this online sticker.");
+          const blob=await response.blob();
+          if(save){await saveStickerRecord({id:item.id,name:item.name,blob,mime:blob.type||"image/png",source:"openmoji",sourceUrl:item.url});toast("Saved for offline use.");await renderStickerGrid();}
+          else {await sendStickerBlob(stickerPickerChatId,blob,`${item.code}.png`,$("#chat-input")?.value.trim()||"");picker.remove();}
+        }
+      } catch(error){toast(error.message||"Sticker action failed.","error");}
+      finally{stickerPickerBusy=false;}
+    });
+    if(stickerPickerTab==="emoji")renderEmojiGrid();else renderStickerGrid();
+  }
+
   function renderChatDock(chat) {
     const nav = $(".bottom-nav");
     if (!nav) return;
     nav.classList.add("chat-composer-dock");
-    nav.setAttribute("aria-label", "Message composer");
+    nav.classList.toggle("ai-active", chat.aiMode === "ALWAYS");
+    nav.setAttribute("aria-label", chat.aiMode === "ALWAYS" ? "Message composer, AI active" : "Message composer");
     // The existing navbar stays intact; only its controls transition in chat mode.
     nav.innerHTML =
-      '<textarea class="chat-nav-input" id="chat-input" rows="1" maxlength="12000" aria-label="Message ' + esc(chat.name) + '" placeholder="Message">' + esc(state.composerDrafts[chat.id] || "") + '</textarea>' +
-      '<input id="chat-media-input" type="file" accept="image/*" hidden>' +
-      '<button class="chat-nav-image" id="chat-attach" type="button" aria-label="Attach an image">' + iconSvg("image") + '</button>' +
+      '<button class="chat-dock-back" id="chat-dock-back" type="button" aria-label="Back to conversations" title="Back to chats">' + iconSvg("chevron-left") + '</button>' +
+      '<textarea class="chat-nav-input" id="chat-input" rows="1" maxlength="100000" aria-label="Message ' + esc(chat.name) + '" placeholder="Message">' + esc(state.composerDrafts[chat.id] || "") + '</textarea>' +
+      '<input id="chat-media-input" type="file" hidden>' +
+      '<button class="chat-nav-sticker" id="chat-stickers" type="button" aria-label="Open sticker library" title="Stickers">' + iconSvg("sticker") + '</button>' +
+      '<button class="chat-nav-image" id="chat-attach" type="button" aria-label="Attach a file" title="Attach photo, video, audio, sticker or document">' + iconSvg("paperclip") + '</button>' +
       '<button class="chat-nav-mic" id="chat-record" type="button" aria-label="Record voice message" title="Tap to record">' + iconSvg("mic") + '</button>' +
       '<button class="chat-nav-send" id="chat-send" type="button" aria-label="Send message" hidden>' + iconSvg("send") + '</button>' +
       '';
+    $("#chat-dock-back")?.addEventListener("click", closeConversation);
     const input = $("#chat-input");
+    const resizeComposer = () => {
+      if (!input) return;
+      input.style.height = "auto";
+      const maxHeight = Math.max(120, Math.floor(window.innerHeight * 0.38));
+      input.style.setProperty("height", Math.min(input.scrollHeight, maxHeight) + "px", "important");
+      input.style.overflowY = input.scrollHeight > maxHeight ? "auto" : "hidden";
+    };
     const syncSend = () => {
       const hasText = Boolean(input && input.value.trim());
+      resizeComposer();
       $("#chat-send").hidden = !hasText;
       $("#chat-record").hidden = hasText;
       $("#chat-attach").hidden = false;
@@ -539,6 +985,20 @@
     });
     $("#chat-send")?.addEventListener("click", () => sendChatMessage(chat));
     $("#chat-attach")?.addEventListener("click", () => $("#chat-media-input")?.click());
+    $("#chat-stickers")?.addEventListener("click", () => openStickerPicker(chat));
+    $("#message-scroll")?.addEventListener("click", async event => {
+      const openTarget = event.target.closest("[data-open-media]");
+      if (openTarget) {
+        event.preventDefault();
+        if (!nativeCall("openMedia", openTarget.dataset.openMedia)) toast("No app can open this attachment.", "error");
+        return;
+      }
+      const button = event.target.closest("[data-save-sticker-url]");
+      if (!button || button.disabled) return;
+      button.disabled = true;
+      try { await saveIncomingSticker(button.dataset.saveStickerUrl, button.dataset.saveStickerName); button.textContent = "✓ Saved"; }
+      catch (error) { toast(error.message || "Could not save this sticker.", "error"); button.disabled = false; }
+    });
     const handleMedia = event => {
       const file = event.target.files?.[0]; if (!file) return;
       if (file.size > 16 * 1024 * 1024) { toast("Choose a file smaller than 16 MB.", "error"); event.target.value = ""; return; }
@@ -548,7 +1008,7 @@
         if (!bridge) { toast("Media sending is available in the Android app.", "error"); return; }
         const caption = String($("#chat-input")?.value || "").trim();
         const voice = file.type.startsWith("audio/");
-        const result = parseJson(nativeCall("sendMedia", chat.id, String(reader.result || ""), file.name || "Photo", caption, voice), null);
+        const result = parseJson(nativeCall("sendMedia", chat.id, String(reader.result || ""), file.name || "Photo", caption, voice, false), null);
         if (!result || result.error) { toast(result?.error || "Could not send this attachment.", "error"); return; }
         state.composerDrafts[chat.id] = ""; if ($("#chat-input")) $("#chat-input").value = ""; syncSend();
         toast(voice ? "Audio queued for WhatsApp." : "Attachment queued for WhatsApp.");
@@ -573,7 +1033,7 @@
           const reader=new FileReader();
           reader.onload=()=>{
             if(!bridge){toast("Voice message sending is available in the Android app.","error");return;}
-            const result=parseJson(nativeCall("sendMedia",chat.id,String(reader.result||""),"voice-message.webm","",true),null);
+            const result=parseJson(nativeCall("sendMedia",chat.id,String(reader.result||""),"voice-message.webm","",true,false),null);
             if(!result||result.error) toast(result?.error||"Could not send the voice message.","error");
             else toast("Voice message queued for WhatsApp.");
           };
@@ -585,9 +1045,48 @@
     syncSend();
   }
 
+  let assistantComposerPlaceholder = null;
+
+  function renderAssistantDock() {
+    const nav = $(".bottom-nav");
+    const form = $("#assistant-form");
+    if (!nav || !form) return;
+    if (!assistantComposerPlaceholder) {
+      assistantComposerPlaceholder = document.createComment("assistant composer position");
+      form.parentNode.insertBefore(assistantComposerPlaceholder, form);
+    }
+    nav.classList.remove("chat-composer-dock");
+    nav.classList.add("assistant-composer-dock");
+    nav.setAttribute("aria-label", "AI assistant message composer");
+    nav.replaceChildren(form);
+    const back = document.createElement("button");
+    back.type = "button";
+    back.className = "assistant-dock-back";
+    back.setAttribute("aria-label", "Back to navigation");
+    back.title = "Back to chats";
+    back.innerHTML = iconSvg("chevron-left");
+    back.addEventListener("click", () => navigate("chats"));
+    nav.prepend(back);
+    form.classList.add("assistant-nav-form");
+    $("#assistant-input")?.setAttribute("placeholder", "Message ClawLink Assistant");
+    syncAssistantComposer();
+  }
+
+  function restoreAssistantComposer() {
+    const form = $("#assistant-form");
+    if (!form || !assistantComposerPlaceholder?.parentNode) return;
+    assistantComposerPlaceholder.parentNode.insertBefore(form, assistantComposerPlaceholder);
+    assistantComposerPlaceholder.remove();
+    assistantComposerPlaceholder = null;
+    form.classList.remove("assistant-nav-form");
+    const nav = $(".bottom-nav");
+    nav?.classList.remove("assistant-composer-dock");
+  }
+
   function restoreBottomNav() {
     const nav=$(".bottom-nav"); if(!nav) return;
-    nav.classList.remove("chat-composer-dock");
+    nav.classList.remove("chat-composer-dock", "assistant-composer-dock", "ai-active");
+    restoreAssistantComposer();
     nav.setAttribute("aria-label","Primary navigation");
     nav.innerHTML=`
       <button class="active" data-page-link="chats" aria-current="page"><span data-icon="chat"></span><span>Chats</span><i id="bottom-unread"></i></button>
@@ -599,10 +1098,12 @@
 
   function closeConversation() {
     stopAssistantTypingSound();
+    chatIncinerator.stop();
     $("#page-chats").classList.remove("chat-open");
     $(".app-shell")?.classList.remove("chat-open");
     restoreBottomNav();
     nativeCall("setChatWallpaper", "");
+    syncSystemBarIcons();
     if (innerWidth <= 760) {
       state.selectedId = null;
       renderChats();
@@ -681,6 +1182,44 @@
     }
   }
 
+  function assistantInlineMarkdown(value) {
+    let html = esc(value);
+    html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+    html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    html = html.replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>');
+    html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    return html;
+  }
+
+  function assistantMarkdown(value) {
+    const lines = String(value || '').replace(/\r/g, '').split('\n');
+    const out = [];
+    let paragraph = [], list = null, code = null, codeLines = [];
+    const flushParagraph = () => { if (paragraph.length) { out.push('<p>' + assistantInlineMarkdown(paragraph.join(' ')) + '</p>'); paragraph = []; } };
+    const flushList = () => { if (list) { out.push('</' + list + '>'); list = null; } };
+    for (const line of lines) {
+      const fence = line.match(/^\s*```([\w.+-]*)\s*$/);
+      if (fence) {
+        flushParagraph(); flushList();
+        if (code === null) { code = fence[1] || 'text'; codeLines = []; }
+        else { out.push('<pre><div class="assistant-code-head"><span>' + esc(code) + '</span><button type="button" data-copy-code>Copy</button></div><code>' + esc(codeLines.join('\n')) + '</code></pre>'); code = null; }
+        continue;
+      }
+      if (code !== null) { codeLines.push(line); continue; }
+      if (!line.trim()) { flushParagraph(); flushList(); continue; }
+      const heading = line.match(/^\s*(#{1,3})\s+(.+)$/);
+      const item = line.match(/^\s*([-*+] |\d+\. )(.+)$/);
+      if (heading) { flushParagraph(); flushList(); const level = heading[1].length; out.push('<h' + level + '>' + assistantInlineMarkdown(heading[2]) + '</h' + level + '>'); continue; }
+      if (item) { flushParagraph(); const nextList = /^\d/.test(item[1]) ? 'ol' : 'ul'; if (list !== nextList) { flushList(); list = nextList; out.push('<' + list + '>'); } out.push('<li>' + assistantInlineMarkdown(item[2]) + '</li>'); continue; }
+      const quote = line.match(/^\s*>\s?(.*)$/);
+      if (quote) { flushParagraph(); flushList(); out.push('<blockquote>' + assistantInlineMarkdown(quote[1]) + '</blockquote>'); continue; }
+      flushList(); paragraph.push(line.trim());
+    }
+    if (code !== null) out.push('<pre><div class="assistant-code-head"><span>' + esc(code) + '</span><button type="button" data-copy-code>Copy</button></div><code>' + esc(codeLines.join('\n')) + '</code></pre>');
+    flushParagraph(); flushList();
+    return out.join('');
+  }
+
   function renderAssistant() {
     const content = $("#assistant-content");
     if (!content) return;
@@ -696,7 +1235,8 @@
     }
     content.innerHTML = state.assistant.map((message) => {
       const own = message.role === "user" || message.fromMe;
-      return `<div class="assistant-message ${own ? "user" : ""}">${own ? "" : `<span class="assistant-logo">${iconSvg("sparkles")}</span>`}<div class="assistant-message-bubble">${esc(message.body)}<span class="assistant-message-time">${esc(fullTime(message.timestamp))}</span></div></div>`;
+      const body = own ? esc(message.body) : assistantMarkdown(message.body);
+      return `<div class="assistant-message ${own ? "user" : ""}">${own ? "" : `<span class="assistant-logo">${iconSvg("sparkles")}</span>`}<div class="assistant-message-bubble"><div class="assistant-message-content">${body}</div>${own ? "" : `<button type="button" class="assistant-copy-message" data-copy-assistant="${esc(message.body)}" aria-label="Copy response">Copy</button>`}<span class="assistant-message-time">${esc(fullTime(message.timestamp))}</span></div></div>`;
     }).join("");
     if (scroll && wasNearBottom) scroll.scrollTop = scroll.scrollHeight;
   }
@@ -733,6 +1273,7 @@
   }
 
   function askAssistant(text) {
+    if (state.settings.aiEnabled === false) { toast("AI is paused globally. Turn it on from AI controls.", "error"); return; }
     const clean = text.trim();
     if ((!clean && !assistantAttachments.length) || state.assistantLoading) return;
     state.assistantLoading = true;
@@ -754,7 +1295,18 @@
   }
 
   function navigate(page) {
+    if (state.page === "assistant" && page !== "assistant") restoreBottomNav();
+    // Leaving the Chats tab while a conversation is open must restore the
+    // app chrome (dock, canvas and system-bar icon mode) before switching.
+    if (page !== "chats" && $("#page-chats")?.classList.contains("chat-open")) {
+      closeConversation();
+    }
+    if (page !== "chats" || !$("#page-chats")?.classList.contains("chat-open")) {
+      nativeCall("setChatWallpaper", "");
+    }
     state.page = page;
+    const shell = $("#app-shell");
+    if (shell) shell.dataset.page = page;
     $$(".page").forEach((section) => {
       const isActive = section.id === `page-${page}`;
       section.hidden = !isActive;
@@ -766,7 +1318,7 @@
       if (active) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
     });
     if (page === "settings") populateSettings();
-    if (page === "assistant") renderAssistant();
+    if (page === "assistant") { renderAssistant(); if (innerWidth <= 760) renderAssistantDock(); }
     if (page === "chats") renderChats();
     if (page === "whatsapp") renderConnectionPage();
     if (innerWidth <= 760) {
@@ -821,6 +1373,20 @@
     });
     $("#temperature-value").textContent = Number(state.settings.temperature ?? 0.7).toFixed(1);
     populateArchiveSettings();
+    if ($("#provider-choice")) {
+      $("#provider-choice").value = state.settings.provider || "openai";
+      $("#custom-endpoint-field").hidden = $("#provider-choice").value !== "custom";
+      if (state.settings.model) {
+        const modelSelect = $("#model-name");
+        if (!modelSelect.querySelector(`option[value="${CSS.escape(state.settings.model)}"]`)) modelSelect.innerHTML = `<option value="${esc(state.settings.model)}">${esc(state.settings.model)}</option>`;
+        modelSelect.value = state.settings.model;
+      }
+      if (state.settings.fallbackModel) {
+        const fallbackSelect = $("#fallback-model");
+        if (!fallbackSelect.querySelector(`option[value="${CSS.escape(state.settings.fallbackModel)}"]`)) fallbackSelect.insertAdjacentHTML("beforeend", `<option value="${esc(state.settings.fallbackModel)}">${esc(state.settings.fallbackModel)}</option>`);
+        fallbackSelect.value = state.settings.fallbackModel;
+      }
+    }
     $("#key-status").textContent = state.settings.hasApiKey ? "A key is saved securely on this device" : "No key saved yet";
     $("#key-status").style.color = state.settings.hasApiKey ? "var(--accent-ink)" : "";
     $("#quiet-time-fields").hidden = !state.settings.quietHours;
@@ -829,6 +1395,7 @@
     const assistantModelLabel = $("#assistant-model-label");
     if (assistantModelLabel) assistantModelLabel.textContent = state.settings.model ? `${state.settings.model} · your rules apply` : "Your thoughtful second pair of hands";
     $("#version-label").textContent = `Version ${state.version} · Open-source core`;
+    renderProfileSettings();
   }
 
   function renderAutomationLists() {
@@ -971,6 +1538,154 @@
     }});
   }
 
+  const BACKGROUND_DB = "clawlink-background-media";
+  const BACKGROUND_STORE = "files";
+  const backgroundObjectUrls = { home: "", chat: "" };
+  const backgroundSelections = {
+    home: parseJson(localStorage.getItem("clawlink-home-background"), { type: "none" }),
+    chat: parseJson(localStorage.getItem("clawlink-chat-background"), { type: "none" }),
+  };
+
+  function openBackgroundDb() {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(BACKGROUND_DB, 1);
+      request.onupgradeneeded = () => { if (!request.result.objectStoreNames.contains(BACKGROUND_STORE)) request.result.createObjectStore(BACKGROUND_STORE); };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error("Background storage is unavailable."));
+    });
+  }
+
+  async function saveBackgroundBlob(key, blob) {
+    const db = await openBackgroundDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(BACKGROUND_STORE, "readwrite");
+      tx.objectStore(BACKGROUND_STORE).put(blob, key);
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error || new Error("Could not save this background.")); };
+    });
+  }
+
+  async function readBackgroundBlob(key) {
+    const db = await openBackgroundDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(BACKGROUND_STORE, "readonly");
+      const request = tx.objectStore(BACKGROUND_STORE).get(key);
+      request.onsuccess = () => { const value = request.result || null; db.close(); resolve(value); };
+      request.onerror = () => { db.close(); reject(request.error); };
+    });
+  }
+
+  async function deleteBackgroundBlob(key) {
+    const db = await openBackgroundDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(BACKGROUND_STORE, "readwrite");
+      tx.objectStore(BACKGROUND_STORE).delete(key);
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    });
+  }
+
+  function backgroundTargetLabel(target) { return target === "home" ? "Chats home screen" : "Chat interface"; }
+
+  async function applyCustomBackground(target) {
+    const selection = backgroundSelections[target] || { type: "none" };
+    const host = target === "home" ? $("#page-chats") : $("#conversation-pane");
+    if (!host) return;
+    if (backgroundObjectUrls[target]) URL.revokeObjectURL(backgroundObjectUrls[target]);
+    backgroundObjectUrls[target] = "";
+    host.querySelectorAll(`:scope > .custom-background-video`).forEach(node => node.remove());
+    host.style.backgroundImage = "";
+    host.classList.remove("custom-background-active", "custom-background-video-active");
+    if (!selection || selection.type === "none" || (!selection.key && !selection.asset)) return;
+    try {
+      let url;
+      if (selection.asset) {
+        url = `videos/${encodeURIComponent(selection.asset)}`;
+      } else {
+        const blob = await readBackgroundBlob(selection.key);
+        if (!blob) return;
+        url = URL.createObjectURL(blob); backgroundObjectUrls[target] = url;
+      }
+      if (selection.type === "video") {
+        const video = document.createElement("video");
+        video.className = "custom-background-video";
+        video.autoplay = true; video.muted = true; video.loop = true; video.playsInline = true; video.preload = "auto";
+        video.src = url; video.setAttribute("aria-hidden", "true");
+        host.prepend(video); host.classList.add("custom-background-video-active");
+        video.play().catch(() => {});
+      } else {
+        host.style.backgroundImage = `url("${url}")`;
+        host.style.backgroundSize = "cover"; host.style.backgroundPosition = "center center"; host.style.backgroundRepeat = "no-repeat";
+        host.classList.add("custom-background-active");
+      }
+    } catch (error) { console.warn("Could not restore custom background", target, error); }
+  }
+
+  async function setCustomBackground(target, file) {
+    if (!file) return;
+    const isVideo = file.type.startsWith("video/");
+    if (!isVideo && !file.type.startsWith("image/")) { toast("Choose an image or video file.", "error"); return; }
+    const limit = isVideo ? 35 : 12;
+    if (file.size > limit * 1024 * 1024) { toast(`Choose a ${isVideo ? "video" : "image"} smaller than ${limit} MB.`, "error"); return; }
+    try {
+      const key = `${target}-${Date.now()}-${uid()}`;
+      await saveBackgroundBlob(key, file);
+      const previous = backgroundSelections[target];
+      backgroundSelections[target] = { type: isVideo ? "video" : "image", key, name: file.name || "Background" };
+      localStorage.setItem(target === "home" ? "clawlink-home-background" : "clawlink-chat-background", JSON.stringify(backgroundSelections[target]));
+      if (previous?.key) await deleteBackgroundBlob(previous.key);
+      await applyCustomBackground(target);
+      closeModal();
+      toast(`${backgroundTargetLabel(target)} updated.`);
+    } catch (error) { toast(error.message || "Could not save this background.", "error"); }
+  }
+
+  async function clearCustomBackground(target) {
+    const previous = backgroundSelections[target];
+    backgroundSelections[target] = { type: "none" };
+    localStorage.setItem(target === "home" ? "clawlink-home-background" : "clawlink-chat-background", JSON.stringify(backgroundSelections[target]));
+    if (previous?.key) await deleteBackgroundBlob(previous.key).catch(() => {});
+    await applyCustomBackground(target);
+    closeModal(); toast(`${backgroundTargetLabel(target)} background cleared.`);
+  }
+
+  function openBackgroundCustomizer(initialTarget = "home") {
+    const home = backgroundSelections.home || { type: "none" };
+    const chat = backgroundSelections.chat || { type: "none" };
+    const status = item => item.type === "none" ? "Using ClawLink theme" : `${item.type === "video" ? "Video" : "Image"} · ${esc(item.name || "Custom background")}`;
+    const builtInVideos = [
+      { file: "goku-explosive-aura.mp4", label: "Goku · Explosive Aura" },
+      { file: "luffy-moonlight-meditation.mp4", label: "Luffy · Moonlight Meditation" },
+      { file: "zoro-king-of-hell.mp4", label: "Zoro · King of Hell" },
+    ];
+    const videoChoices = target => builtInVideos.map(item => `<button class="background-video-choice" type="button" data-background-preset="${target}" data-background-asset="${item.file}"><span>${esc(item.label)}</span><small>Use video</small></button>`).join("");
+    openModal(`<div class="modal-header"><div><h2>Customize backgrounds</h2><p>Choose a built-in video or use your own image or looping video. Backgrounds fill the selected screen.</p></div><button class="icon-button" data-modal-close aria-label="Close">${iconSvg("x")}</button></div>
+      <div class="background-customizer">
+        <section class="background-target-card" data-background-target="home"><div><b>Chats home screen</b><small>${status(home)}</small></div><div class="background-target-actions"><button class="button secondary" type="button" data-background-upload="home" data-background-kind="image">Choose image</button><button class="button secondary" type="button" data-background-upload="home" data-background-kind="video">Choose video</button><button class="text-button" type="button" data-background-clear="home">Reset</button></div><div class="background-video-gallery"><b>Built-in videos</b>${videoChoices("home")}</div></section>
+        <section class="background-target-card" data-background-target="chat"><div><b>Chat interface</b><small>${status(chat)}</small></div><div class="background-target-actions"><button class="button secondary" type="button" data-background-upload="chat" data-background-kind="image">Choose image</button><button class="button secondary" type="button" data-background-upload="chat" data-background-kind="video">Choose video</button><button class="text-button" type="button" data-background-clear="chat">Reset</button></div><div class="background-video-gallery"><b>Built-in videos</b>${videoChoices("chat")}</div></section>
+        <p class="background-storage-note">Images are limited to 12 MB and videos to 35 MB. Videos play muted and loop. Your files stay on this device.</p>
+      </div>
+      <input id="custom-background-image" type="file" accept="image/*" hidden><input id="custom-background-video" type="file" accept="video/*" hidden>`);
+    let pendingTarget = initialTarget;
+    $$('[data-background-upload]').forEach(button => button.addEventListener("click", () => {
+      pendingTarget = button.dataset.backgroundUpload;
+      const input = $(button.dataset.backgroundKind === "video" ? "#custom-background-video" : "#custom-background-image");
+      input.value = ""; input.click();
+    }));
+    $("#custom-background-image").addEventListener("change", event => setCustomBackground(pendingTarget, event.target.files?.[0]));
+    $("#custom-background-video").addEventListener("change", event => setCustomBackground(pendingTarget, event.target.files?.[0]));
+    $$('[data-background-clear]').forEach(button => button.addEventListener("click", () => clearCustomBackground(button.dataset.backgroundClear)));
+    $$('[data-background-preset]').forEach(button => button.addEventListener("click", async () => {
+      const target = button.dataset.backgroundPreset;
+      const previous = backgroundSelections[target];
+      backgroundSelections[target] = { type: "video", asset: button.dataset.backgroundAsset, name: button.querySelector("span")?.textContent || "Built-in video" };
+      localStorage.setItem(target === "home" ? "clawlink-home-background" : "clawlink-chat-background", JSON.stringify(backgroundSelections[target]));
+      if (previous?.key) await deleteBackgroundBlob(previous.key).catch(() => {});
+      await applyCustomBackground(target);
+      closeModal(); toast(`${backgroundTargetLabel(target)} updated.`);
+    }));
+  }
+
   const WALLPAPER_ASSETS = [
     { file: "default.png", label: "Default" },
     { file: "san-francisco-bay.jpg", label: "San Francisco Bay" },
@@ -1014,6 +1729,12 @@
   function applyWallpaperToConversation() {
     const pane = $("#conversation-pane");
     const shell = $("#app-shell");
+    // A selected chat can remain cached after closing it on desktop. Only tint
+    // Android's system bar while the conversation view is actually visible.
+    if (!$("#page-chats")?.classList.contains("chat-open")) {
+      nativeCall("setChatWallpaper", "");
+      return;
+    }
     const chatId = state.selectedId || "";
     const asset = localStorage.getItem("clawlink-global-chat-wallpaper") || state.wallpaperAsset || "default.png";
     state.wallpaperAsset = asset;
@@ -1042,6 +1763,34 @@
     probe.onload = () => {
       pane?.classList.add("wallpaper-ready");
       shell?.classList.add("wallpaper-ready");
+      // Pick system-bar icon contrast from the actual pixels that sit behind
+      // the status bar (wallpaper + the same tint applied by CSS).
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 32; canvas.height = 8;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        const stripHeight = Math.max(1, Math.round((probe.naturalHeight || 1) * 0.10));
+        ctx.drawImage(probe, 0, 0, probe.naturalWidth || 1, stripHeight, 0, 0, 32, 8);
+        const pixels = ctx.getImageData(0, 0, 32, 8).data;
+        let r = 0, g = 0, b = 0, count = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          r += pixels[i]; g += pixels[i + 1]; b += pixels[i + 2]; count++;
+        }
+        r /= count; g /= count; b /= count;
+        const tintColor = dark ? [18, 24, 22] : [255, 255, 255];
+        r = r * (1 - opacity) + tintColor[0] * opacity;
+        g = g * (1 - opacity) + tintColor[1] * opacity;
+        b = b * (1 - opacity) + tintColor[2] * opacity;
+        const linear = (value) => {
+          const channel = value / 255;
+          return channel <= 0.03928 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
+        };
+        const luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+        // Equal-contrast point for dark vs light icons over a luminance surface.
+        setBarIconMode(luminance > 0.18);
+      } catch (_) {
+        syncSystemBarIcons();
+      }
     };
     probe.onerror = () => {
       pane?.classList.remove("wallpaper-ready");
@@ -1135,14 +1884,71 @@
     updateSettings({ [key]: value });
   }
 
+  const PROVIDER_ENDPOINTS = {
+    openai: "https://api.openai.com/v1/chat/completions",
+    openrouter: "https://openrouter.ai/api/v1/chat/completions",
+    groq: "https://api.groq.com/openai/v1/chat/completions",
+    deepseek: "https://api.deepseek.com/v1/chat/completions",
+    together: "https://api.together.xyz/v1/chat/completions",
+    mistral: "https://api.mistral.ai/v1/chat/completions",
+    nvidia: "https://integrate.api.nvidia.com/v1/chat/completions",
+    gemini: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    opencode: "https://opencode.ai/inference/openai/v1/chat/completions",
+  };
+
+  function providerChanged() {
+    const provider = $("#provider-choice").value;
+    const custom = provider === "custom";
+    $("#custom-endpoint-field").hidden = !custom;
+    if (!custom) updateSettings({ provider, baseUrl: PROVIDER_ENDPOINTS[provider] });
+    $("#model-name").innerHTML = '<option value="">Connect to load models</option>';
+    $("#fallback-model").innerHTML = '<option value="">No fallback</option>';
+  }
+
+  function connectProvider() {
+    const provider = $("#provider-choice").value;
+    const baseUrl = provider === "custom" ? $("#base-url").value.trim() : PROVIDER_ENDPOINTS[provider];
+    const key = $("#api-key").value.trim();
+    const box = $("#provider-result");
+    if (!baseUrl || (!key && !state.settings.hasApiKey)) { box.hidden = false; box.textContent = "Enter your API key before connecting."; return; }
+    box.hidden = false; box.className = "inline-result";
+    box.innerHTML = '<span class="loading-spinner"></span>Connecting and loading available models…';
+    const button = $("#test-provider"); button.disabled = true;
+    try {
+      if (!bridge || typeof bridge.discoverModels !== "function") throw new Error("Connect model discovery is available in the Android app.");
+      const raw = bridge.discoverModels(baseUrl, key);
+      const result = JSON.parse(raw);
+      if (!result.ok) throw new Error(result.error || "Could not load models.");
+      const models = result.models || [];
+      const current = $("#model-name").value || state.settings.model;
+      const fallback = $("#fallback-model").value || state.settings.fallbackModel;
+      const options = models.map((id) => `<option value="${esc(id)}">${esc(id)}</option>`).join("");
+      $("#model-name").innerHTML = options;
+      $("#fallback-model").innerHTML = '<option value="">No fallback</option>' + options;
+      $("#model-name").value = models.includes(current) ? current : models[0];
+      $("#fallback-model").value = models.includes(fallback) ? fallback : "";
+      const patch = { provider, baseUrl, model: $("#model-name").value, fallbackModel: $("#fallback-model").value };
+      if (key) patch.apiKey = key;
+      updateSettings(patch);
+      if (key) { $("#api-key").value = ""; state.settings.hasApiKey = true; }
+      $("#key-status").textContent = state.settings.hasApiKey ? "API key verified and stored securely on this device" : "Local provider connected";
+      box.className = "inline-result success";
+      box.textContent = `Connected. ${models.length} models loaded. Choose your primary and optional fallback model.`;
+    } catch (error) {
+      box.className = "inline-result error"; box.textContent = error.message || "Connection failed.";
+    } finally { button.disabled = false; }
+  }
+
   function saveProvider() {
     const patch = {
       baseUrl: $("#base-url").value.trim(),
       model: $("#model-name").value.trim(),
+      fallbackModel: $("#fallback-model").value.trim(),
+      provider: $("#provider-choice").value,
       systemPrompt: $("#system-prompt").value.trim(),
     };
     const key = $("#api-key").value.trim();
-    if (key) patch.apiKey = key;
+    if (key) { toast("Connect & load models first to verify this key.", "error"); return; }
     updateSettings(patch);
     if (key) {
       state.settings.hasApiKey = true;
@@ -1225,13 +2031,21 @@
   }
 
   function downloadText(filename, text, mime = "text/plain") {
+    if (bridge && typeof bridge.saveExportFile === "function") {
+      const started = nativeCall("saveExportFile", filename, mime, text);
+      if (!started) toast("Could not open the save dialog. Check available storage and try again.", "error");
+      return Boolean(started);
+    }
     const url = URL.createObjectURL(new Blob([text], { type: `${mime};charset=utf-8` }));
-    const link = document.createElement("a"); link.href = url; link.download = filename; link.click();
+    const link = document.createElement("a"); link.href = url; link.download = filename; document.body.appendChild(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1500);
+    return true;
   }
 
   function chatExportPayload(chat) {
-    return { format: "clawlink-chat-export", version: 1, exportedAt: new Date().toISOString(), chat: { id: chat.id, name: chat.name, isGroup: Boolean(chat.isGroup) }, messages: state.messages[chat.id] || [] };
+    const fullMessages = bridge ? parseJson(nativeCall("getExportMessages", chat.id), null) : null;
+    const messages = Array.isArray(fullMessages) ? fullMessages : (state.messages[chat.id] || []);
+    return { format: "clawlink-chat-export", version: 1, exportedAt: new Date().toISOString(), chat: { id: chat.id, name: chat.name, isGroup: Boolean(chat.isGroup) }, messages };
   }
 
   function exportChat(chat, format = "txt") {
@@ -1242,7 +2056,7 @@
       const lines = payload.messages.map((m) => `[${new Date(Number(m.timestamp) || Date.now()).toLocaleString()}] ${m.fromMe ? "You" : (m.sender || chat.name)}: ${m.body || `[${m.type || "attachment"}]`}`);
       downloadText(`${safe}-chat.txt`, `${chat.name}\n${"=".repeat(chat.name.length)}\n\n${lines.join("\n")}`, "text/plain");
     }
-    toast("Chat export prepared on this device.");
+    if (!bridge) toast("Your browser download should now be available.");
   }
 
   function openChatMenu(chatId) {
@@ -1251,7 +2065,6 @@
     openModal(`<div class="modal-header"><div><h2>${esc(chat.name)}</h2><p>Conversation options</p></div><button class="icon-button" data-modal-close aria-label="Close">${iconSvg("x")}</button></div>
       <div class="overflow-menu-list">
         <button data-chat-action="export-txt">${iconSvg("download")}<span><b>Export chat</b><small>Save a readable text copy</small></span></button>
-        <button data-chat-action="wallpaper">${iconSvg("image")}<span><b>Chat wallpaper</b><small>Change this chat background</small></span></button>
         <button data-chat-action="export-json">${iconSvg("file")}<span><b>Export chat data</b><small>Save messages as JSON</small></span></button>
         <button data-chat-action="import">${iconSvg("upload")}<span><b>Import chat</b><small>Load a text or ClawLink JSON export locally</small></span></button>
         <button data-chat-action="mute">${iconSvg("moon")}<span><b>${muted ? "Unmute chat" : "Mute chat"}</b><small>Save this preference in ClawLink</small></span></button>
@@ -1261,8 +2074,7 @@
       </div>`);
     $$('[data-chat-action]').forEach((button) => button.addEventListener("click", () => {
       const action = button.dataset.chatAction; closeModal();
-      if (action === "wallpaper") openWallpaperPicker(chat.id);
-      else if (action === "export-txt") exportChat(chat, "txt");
+      if (action === "export-txt") exportChat(chat, "txt");
       else if (action === "export-json") exportChat(chat, "json");
       else if (action === "import") openChatImport(chat);
       else if (action === "mute" || action === "pin") {
@@ -1307,10 +2119,15 @@
       <button data-top-action="refresh">${iconSvg("refresh")}<span><b>Refresh chats</b><small>Reload local WhatsApp sync data</small></span></button>
       <button data-top-action="whatsapp">${iconSvg("whatsapp")}<span><b>Open WhatsApp</b><small>Open the linked WhatsApp client</small></span></button>
       <button data-top-action="settings">${iconSvg("settings")}<span><b>Settings</b><small>Manage ClawLink preferences</small></span></button>
-    </div>`);
+    </div><div class="menu-usage-footer"><span>Time spent in ClawLink today</span><strong class="usage-timer" id="usage-timer">00:00</strong></div>`);
+    usageTimer.render();
     $$('[data-top-action]').forEach((button) => button.addEventListener("click", () => {
       const action = button.dataset.topAction; closeModal();
-      if (action === "export-all") downloadText("clawlink-all-chats.json", JSON.stringify({ format: "clawlink-all-chats", version: 1, exportedAt: new Date().toISOString(), chats: state.chats.map(chatExportPayload) }, null, 2), "application/json");
+      if (action === "export-all") {
+        const chats = state.chats.map(chatExportPayload);
+        const saved = downloadText("clawlink-all-chats.json", JSON.stringify({ format: "clawlink-all-chats", version: 1, exportedAt: new Date().toISOString(), chats }, null, 2), "application/json");
+        if (!bridge && saved) toast("Your browser download should now be available.");
+      }
       else if (action === "refresh") { loadSnapshot(); renderChats(); toast("Chats refreshed."); }
       else if (action === "whatsapp") openLive("");
       else if (action === "settings") switchPage("settings");
@@ -1448,6 +2265,23 @@
         }
         break;
       }
+      case "senderAvatar": {
+        const avatar = senderAvatarUrl(payload.avatarData);
+        const senderId = payload.senderId;
+        if (!avatar || !senderId) break;
+        let touchedSelected = false;
+        for (const [chatId, list] of Object.entries(state.messages || {})) {
+          if (!Array.isArray(list)) continue;
+          for (const message of list) {
+            if (message && message.senderId === senderId) {
+              message.senderAvatar = avatar;
+              if (chatId === state.selectedId) touchedSelected = true;
+            }
+          }
+        }
+        if (touchedSelected) updateVisibleConversationMessages();
+        break;
+      }
       case "chats": {
         // Chat-list syncs can arrive while the user is typing. Refresh only the
         // list; rebuilding the conversation replaces its textarea and loses input.
@@ -1464,12 +2298,12 @@
         if (payload.chatId === state.selectedId) loadMessages(state.selectedId);
         loadSnapshot();
         renderChats();
-        renderConversation();
+        updateVisibleConversationMessages();
         break;
       case "messages":
         if (payload.chatId === state.selectedId) {
           loadMessages(payload.chatId);
-          renderConversation();
+          updateVisibleConversationMessages();
         }
         loadSnapshot();
         renderChats();
@@ -1478,18 +2312,23 @@
         loadSnapshot();
         if (payload.chatId === state.selectedId) loadMessages(payload.chatId);
         renderChats();
-        renderConversation();
+        updateVisibleConversationMessages();
         break;
       case "sendError":
         toast(payload.error || "WhatsApp could not send the message.", "error");
         if (payload.chatId === state.selectedId) loadMessages(payload.chatId);
-        renderConversation();
+        updateVisibleConversationMessages();
+        break;
+      case "exportResult":
+        if (payload.ok) toast(payload.message || "Export saved successfully.");
+        else if (!payload.cancelled) toast(payload.message || "Export could not be saved.", "error");
         break;
       case "archiveStatus":
         populateArchiveSettings();
         break;
       case "settings":
         state.settings = { ...state.settings, ...payload };
+        if (typeof renderGlobalAiControl === "function") renderGlobalAiControl();
         applyAppearance();
         applySettingsToForm();
         break;
@@ -1576,6 +2415,9 @@
       renderChats();
     }));
     $("#new-chat-button").addEventListener("click", () => openLive(""));
+    // Both mobile and desktop overflow controls must open the shared top menu.
+    $("#mobile-overflow-button")?.addEventListener("click", openTopMenu);
+    $("#top-overflow-button")?.addEventListener("click", openTopMenu);
     $("#create-list-button").addEventListener("click", openCreateListModal);
     $("#connection-pill").addEventListener("click", () => navigate("whatsapp"));
     $("#open-live").addEventListener("click", () => openLive(""));
@@ -1602,7 +2444,19 @@
     $("#add-rule").addEventListener("click", () => openRuleEditor());
     $("#add-quick-reply").addEventListener("click", () => openQuickReplyEditor());
     $("#add-scheduled").addEventListener("click", openScheduledEditor);
+    $("#default-avatar-file")?.addEventListener("change", async event => {
+      const file = event.target.files?.[0]; event.target.value = "";
+      if (!file) return;
+      try { const data = await imageAsProfileData(file); updateSettings({ defaultAvatar: data }); toast("Default profile picture saved."); }
+      catch (error) { toast(error.message || "Image could not be selected.", "error"); }
+    });
+    $("#reset-default-avatar")?.addEventListener("click", () => { updateSettings({ defaultAvatar: "" }); toast("ClawLink default profile picture restored."); });
+    $$("[data-profile-template]").forEach(button => button.addEventListener("click", () => {
+      updateSettings({ defaultAvatar: `template:${button.dataset.profileTemplate}` });
+      toast("Template profile picture selected.");
+    }));
     bindArchiveSettings();
+    $("#open-background-settings")?.addEventListener("click", () => openBackgroundCustomizer("home"));
     $$("[data-settings-tab]").forEach((button) => button.addEventListener("click", () => {
       $$("[data-settings-tab]").forEach((item) => item.classList.toggle("active", item === button));
       $$("[data-settings-panel]").forEach((panel) => {
@@ -1635,7 +2489,8 @@
       $("#toggle-key").setAttribute("aria-label", showing ? "Show API key" : "Hide API key");
     });
     $("#save-provider").addEventListener("click", saveProvider);
-    $("#test-provider").addEventListener("click", testProvider);
+    $("#test-provider").addEventListener("click", connectProvider);
+    $("#provider-choice").addEventListener("change", providerChanged);
     $$("[data-sound-preview]").forEach((button) => button.addEventListener("click", () => previewSound(button.dataset.soundPreview)));
     $("#clear-history").addEventListener("click", () => confirmModal({
       title: "Clear local message history?",
@@ -1653,6 +2508,54 @@
         toast("Local ClawLink history cleared.");
       },
     }));
+    $("#assistant-content")?.addEventListener("click", async event => {
+      const messageButton = event.target.closest("[data-copy-assistant]");
+      const codeButton = event.target.closest("[data-copy-code]");
+      if (!messageButton && !codeButton) return;
+      const text = messageButton ? messageButton.dataset.copyAssistant : codeButton.closest("pre")?.querySelector("code")?.textContent || "";
+      try { await navigator.clipboard.writeText(text); toast("Copied to clipboard."); }
+      catch (_) { toast("Clipboard access is unavailable.", "error"); }
+    });
+    const aiControlButton = $("#assistant-control-button");
+    const aiControlMenu = $("#assistant-control-menu");
+    const globalAiToggle = $("#assistant-global-enabled");
+    function renderGlobalAiControl() {
+      const enabled = state.settings.aiEnabled !== false;
+      if (globalAiToggle) globalAiToggle.checked = enabled;
+      const status = $("#assistant-global-status");
+      if (status) status.textContent = enabled ? "AI is active" : "All AI activity is paused";
+      aiControlMenu?.classList.toggle("is-paused", !enabled);
+    }
+    renderGlobalAiControl();
+    aiControlButton?.addEventListener("click", () => {
+      const open = aiControlMenu?.hidden;
+      if (aiControlMenu) aiControlMenu.hidden = !open;
+      aiControlButton.setAttribute("aria-expanded", String(Boolean(open)));
+      renderGlobalAiControl();
+    });
+    aiControlMenu?.querySelector("[data-open-settings]")?.addEventListener("click", () => {
+      aiControlMenu.hidden = true;
+      aiControlButton?.setAttribute("aria-expanded", "false");
+      navigate("settings");
+      document.querySelector('[data-settings-tab="automation"]')?.click();
+    });
+    globalAiToggle?.addEventListener("change", () => {
+      const enabled = globalAiToggle.checked;
+      const result = parseJson(nativeCall("saveSettings", JSON.stringify({ aiEnabled: enabled })), null);
+      if (bridge && (!result?.ok || !result.settings)) {
+        globalAiToggle.checked = !enabled;
+        toast("Could not update the global AI switch.", "error");
+        return;
+      }
+      state.settings = { ...state.settings, aiEnabled: enabled, ...(result?.settings || {}) };
+      renderGlobalAiControl();
+      toast(enabled ? "AI activity resumed." : "All AI activity paused.");
+    });
+    document.addEventListener("click", event => {
+      if (aiControlMenu && !aiControlMenu.hidden && !event.target.closest("#assistant-control-menu, #assistant-control-button")) {
+        aiControlMenu.hidden = true; aiControlButton?.setAttribute("aria-expanded", "false");
+      }
+    });
     $("#assistant-form").addEventListener("submit", (event) => {
       event.preventDefault();
       askAssistant($("#assistant-input").value);
@@ -1787,6 +2690,12 @@
     }));
   }
 
-  window.ClawLinkApp = { onNativeEvent, handleBack, setUsageActive: (active) => usageTimer.setActive(Boolean(active)) };
+  window.ClawLinkApp = {
+    onNativeEvent,
+    handleBack,
+    setSystemInsets,
+    refreshAppearance: applyAppearance,
+    setUsageActive: (active) => usageTimer.setActive(Boolean(active)),
+  };
   initialise();
 })();
