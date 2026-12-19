@@ -1,10 +1,10 @@
 # ClawLink Android app
 
-`ClawLink-Android-debug.apk` is the Android debug build generated from this repository's current `main` source.
+`ClawLink-Android-debug-latest.apk` and `ClawLink-Android-debug.apk` are the latest Android debug builds generated from this repository's current `main` source.
 
 ## Install
 
-1. Download `ClawLink-Android-debug.apk` from this folder (open the file on GitHub and choose **Download raw file**).
+1. Download `ClawLink-Android-debug-latest.apk` from this folder (open the file on GitHub and choose **Download raw file**).
 2. Transfer it to an Android device and open it to install.
 3. If Android asks, allow installation from the app used to open the APK.
 

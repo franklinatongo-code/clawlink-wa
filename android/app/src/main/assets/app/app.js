@@ -800,11 +800,16 @@
     ["1F31F","Sparkle"],["1F64C","Praise"],["1F4AA","Strong"],["1F60E","Cool"]
   ];
   let stickerPickerChatId = "";
-  let stickerPickerTab = "saved";
+  let stickerPickerTab = "emoji";
   let stickerPickerBusy = false;
   let stickerSearch = "";
+  let stickerSearchOpen = false;
+  let stickerCategory = "recent";
+  let stickerObjectUrls = [];
+  let favoriteStickerIds = JSON.parse(localStorage.getItem("clawlink-favorite-stickers") || "[]");
+  let gifRequestSequence = 0;
   const EMOJI_GROUPS = { Smileys: "😀 😃 😄 😁 😆 😅 😂 🙂 🙃 🫠 😉 😊 😇 🥰 😍 🤩 😘 😗 ☺️ 😚 😙 🥲 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🫢 🫣 🤫 🤔 🫡 🤐 🤨 😐 😑 😶 🫥 😏 😒 🙄 😬 😮‍💨 🤥 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🤧 🥵 🥶 🥴 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 🫤 😟 🙁 ☹️ 😮 😯 😲 😳 🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 👿 💀 ☠️ 💩 🤡 👹 👺 👻 👽 👾 🤖 🎃".split(" "), People: "👋 🤚 🖐️ ✋ 🖖 🫱 🫲 🫳 🫴 👌 🤌 🤏 ✌️ 🤞 🫰 🤟 🤘 🤙 👈 👉 👆 🖕 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 🫶 👐 🤲 🙏 💪 🦾 🦿 🦵 🦶 👂 🦻 👃 🧠 🫀 🫁 👀 👁️ 👅 👄".split(" "), Nature: "🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🙈 🙉 🙊 🐔 🐧 🐦 🐤 🦆 🦅 🦉 🦇 🐺 🐗 🐴 🦄 🐝 🪱 🦋 🐌 🐞 🐜 🪲 🕷️ 🦂 🐢 🐍 🦎 🦖 🦕 🐙 🦑 🦐 🦞 🦀 🐡 🐠 🐟 🐬 🐳 🦈 🐊 🐅 🐆 🦓 🦍 🦧 🐘 🦛 🦏 🐪 🦒 🦘 🦬 🐄 🐎 🐖 🐑 🐐 🦌 🐕 🐈 🐓 🦃 🦚 🦜 🐇 🦔".split(" "), Symbols: "❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝 💟 💯 🔥 ✨ ⭐ 🌟 💫 ⚡ ☀️ 🌈 ☁️ ❄️ ☃️ ☂️ ☔ 💧 🌊".split(" ") };
-  let recentEmojis = JSON.parse(localStorage.getItem("clawlink-recent-emojis") || "[]");
+  let recentEmojis = JSON.parse(localStorage.getItem("clawlink-recent-emojis") || "null") || ["😂","😅","😳","🦁","🙈","🤔","🧍","👨🏾","😮","🙋🏽‍♀️","🙇🏾‍♂️","😌","🙂","😎","😫","🔥","🚀","😯","😞","😶‍🌫️","😈","😒","😭","😴","😜","🫶","💯","🤨","🧠","🇬🇭"];
 
   function openStickerDb() {
     return new Promise((resolve, reject) => {
@@ -866,85 +871,230 @@
   function onlineStickerItems() {
     return ONLINE_STICKERS.map(([code,name])=>({id:"openmoji-"+code,name,code,url: "https://cdn.jsdelivr.net/gh/hfg-gmuend/openmoji@latest/color/618x618/" + code + ".png"}));
   }
-  function stickerTile(item,mode) {
-    const actions=mode==="saved"
-      ? `<button class="sticker-send" data-sticker-send="${esc(item.id)}">Send</button><button class="sticker-remove" data-sticker-remove="${esc(item.id)}" aria-label="Remove ${esc(item.name)}">× </button>`
-      : `<button class="sticker-save" data-sticker-save="${esc(item.id)}">Save</button><button class="sticker-send" data-sticker-online-send="${esc(item.id)}">Send</button>`;
-    return `<article class="sticker-tile"><div class="sticker-art"><img src="${esc(item.preview||item.url)}" alt="${esc(item.name)}" loading="lazy"></div><div class="sticker-tile-footer"><span>${esc(item.name)}</span><div>${actions}</div></div></article>`;
+  function revokeStickerObjectUrls() {
+    stickerObjectUrls.forEach(url => { try { URL.revokeObjectURL(url); } catch (_) {} });
+    stickerObjectUrls = [];
+  }
+  function emojiCategoryMarkup() {
+    const categories = [
+      ["recent",'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',"Recents"],
+      ["smileys",'<circle cx="12" cy="12" r="9"/><path d="M8 14s1.4 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>',"Smileys"],
+      ["people",'<path d="M7 20v-1a5 5 0 0 1 10 0v1M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z"/>',"People"],
+      ["nature",'<path d="M12 21c-4-3-7-7-7-11 4 0 7 2 7 6 0-4 3-6 7-6 0 4-3 8-7 11Z"/>',"Animals and nature"],
+      ["food",'<path d="M4 3v7M7 3v7M4 7h3M5.5 10v11M14 3v18M14 3c4 2 5 5 5 8h-5"/>',"Food and drink"],
+      ["travel",'<path d="M3 16 21 8M5 14l-2 2 2 2M19 6l2 2-2 2M8 14l4 4M12 10l4-4"/>',"Travel and places"],
+      ["activities",'<circle cx="12" cy="12" r="9"/><path d="m12 3 2.5 6h6M21 12l-5 4 2 5M6 18l1-6-5-3M8 6l4 3 4-3"/>',"Activities"],
+      ["objects",'<path d="M5 3h14v18H5zM8 7h8M8 11h8M8 15h5"/>',"Objects"],
+      ["symbols",'<path d="m12 2 2.3 6.7L21 11l-6.7 2.3L12 20l-2.3-6.7L3 11l6.7-2.3Z"/>',"Symbols"],
+      ["flags",'<path d="M5 21V4M5 5c6-4 8 4 14 0v10c-6 4-8-4-14 0"/>',"Flags"]
+    ];
+    return categories.map(([id,icon,label]) => `<button type="button" class="picker-category-button" data-emoji-category="${id}" aria-label="${label}" title="${label}"><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg></button>`).join("");
+  }
+  function emojiGroupsForPicker() {
+    return {
+      smileys: EMOJI_GROUPS.Smileys,
+      people: EMOJI_GROUPS.People,
+      nature: EMOJI_GROUPS.Nature,
+      food: "🍏 🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🫐 🍒 🍑 🥭 🍍 🥥 🥝 🍅 🍆 🥑 🥦 🥬 🥒 🌶️ 🫑 🌽 🥕 🫒 🧄 🧅 🥔 🍠 🥐 🥯 🍞 🥖 🥨 🧀 🥚 🍳 🥞 🧇 🥓 🥩 🍗 🍔 🍟 🍕 🥪 🌮 🌯 🥗 🍝 🍜 🍲 🍛 🍚 🍣 🍦 🥧 🧁 🍰 🎂 🍭 🍬 🍫 🍿 🍩 🍪 ☕ 🍵 🧃 🥤 🧋",
+      travel: "🚗 🚕 🚙 🚌 🚎 🏎️ 🚓 🚑 🚒 🚐 🛻 🚚 🚛 🚜 🏍️ 🛵 🚲 🛴 🚏 ✈️ 🛫 🛬 🚁 🚀 🛸 ⛵ 🚤 🚢 ⚓ 🏖️ 🏝️ 🏜️ 🌋 ⛰️ 🏔️ 🏕️ 🏙️ 🌆 🌇 🌃 🏘️ 🏠 🏡 🏢 🏥 🏦 🏨 🏫 🏰 🗼 🗽 ⛩️ 🕌 ⛪ 🎡 🎢 🎠",
+      activities: "⚽ 🏀 🏈 ⚾ 🎾 🏐 🏉 🎱 🥏 🎳 🏓 🏸 🥊 🥋 🛹 🛼 ⛸️ 🎿 🏂 🏄 🚣 🧗 🚵 🚴 🏇 🏊 🏋️ 🚶 🏃 🕺 💃 🎮 🎲 🎯 🎨 🎭 🎤 🎧 🎸 🥁 🎺 🎻 🎹 🎼",
+      objects: "⌚ 📱 💻 ⌨️ 🖥️ 🖨️ 🖱️ 🕹️ 💽 💾 💿 📷 📸 📹 🎥 📞 ☎️ 📺 📻 🎙️ ⏰ ⏳ 🔋 🔌 💡 🔦 🕯️ 🧯 🧺 🚿 🛁 🧼 🪥 🧽 🧹 🚽 🔧 🔨 🛠️ ⚙️ 🧲 🔭 🔬 🛒 🚪 🪟 📦 ✂️ 📌 📎 🖊️ 📝 ✏️ 🔍 🔒 🔓 📩 📧 📬 📜 📄 📆 📅 📋 📊 📈 📉 🔖 🔗 🗺️ 🧭 💼 📁 📂",
+      symbols: EMOJI_GROUPS.Symbols,
+      flags: "🏳️ 🏴 🏁 🚩 🏳️‍🌈 🏳️‍⚧️ 🇬🇭 🇳🇬 🇰🇪 🇿🇦 🇺🇸 🇬🇧 🇨🇦 🇦🇺 🇫🇷 🇩🇪 🇮🇹 🇪🇸 🇵🇹 🇳🇱 🇸🇪 🇳🇴 🇩🇰 🇫🇮 🇵🇱 🇬🇷 🇹🇷 🇷🇺 🇺🇦 🇮🇳 🇵🇰 🇧🇩 🇨🇳 🇯🇵 🇰🇷 🇸🇬 🇧🇷 🇦🇷 🇲🇽 🇯🇲 🇹🇿 🇺🇬 🇿🇲 🇿🇼 🇨🇮 🇸🇳 🇲🇱 🇧🇫 🇨🇲 🇸🇩"
+    };
+  }
+  function renderEmojiGrid() {
+    const grid=$("#sticker-grid"); if(!grid)return;
+    grid.classList.add("emoji-grid");
+    const groups=emojiGroupsForPicker();
+    const q=stickerSearch.trim().toLowerCase();
+    if(q) {
+      const matches=Object.values(groups).flat().filter((emoji,index,array)=>array.indexOf(emoji)===index && emoji.toLowerCase().includes(q));
+      grid.innerHTML=matches.length?`<div class="picker-emoji-grid">${matches.map(e=>`<button type="button" class="emoji-choice" data-emoji="${esc(e)}" aria-label="Insert ${esc(e)}">${e}</button>`).join("")}</div>`:`<div class="sticker-empty">No matching emoji.</div>`;
+      return;
+    }
+    const recentMarkup=`<section id="emoji-section-recent" class="emoji-group"><h4>Recents</h4><div>${recentEmojis.map(e=>`<button type="button" class="emoji-choice" data-emoji="${esc(e)}" aria-label="Insert ${esc(e)}">${e}</button>`).join("")}</div></section>`;
+    const groupMarkup=Object.entries(groups).map(([id,items])=>`<section id="emoji-section-${id}" class="emoji-group"><h4>${({smileys:"Smileys & people",people:"People & body",nature:"Animals & nature",food:"Food & drink",travel:"Travel & places",activities:"Activities",objects:"Objects",symbols:"Symbols",flags:"Flags"})[id]||id}</h4><div>${items.map(e=>`<button type="button" class="emoji-choice" data-emoji="${esc(e)}" aria-label="Insert ${esc(e)}">${e}</button>`).join("")}</div></section>`).join("");
+    grid.innerHTML=recentMarkup+groupMarkup;
+  }
+  function stickerCategoryMarkup() {
+    return `<button type="button" class="picker-category-button active" data-sticker-category="recent" aria-label="Recent stickers">${iconSvg("refresh")}</button><button type="button" class="picker-category-button" data-sticker-category="favorites" aria-label="Favourite stickers">★</button><button type="button" class="picker-category-button sticker-pack-shortcut" data-sticker-category="pack-funny" aria-label="Funny sticker pack">😂</button><button type="button" class="picker-category-button sticker-pack-shortcut" data-sticker-category="pack-cute" aria-label="Cute sticker pack">🐶</button><button type="button" class="picker-category-button sticker-pack-shortcut" data-sticker-category="pack-love" aria-label="Love sticker pack">❤️</button><button type="button" class="picker-category-button" data-sticker-category="online" aria-label="Browse sticker packs">＋</button>`;
   }
   async function renderStickerGrid() {
-    const grid=$("#sticker-grid"); if(!grid) return;
-    grid.classList.remove("emoji-grid"); grid.innerHTML='<div class="sticker-empty">Loading stickers…</div>';
+    const grid=$("#sticker-grid"); if(!grid)return;
+    revokeStickerObjectUrls(); grid.classList.remove("emoji-grid");
+    grid.innerHTML='<div class="sticker-empty">Loading stickers…</div>';
     try {
-      if(stickerPickerTab==="saved") {
-        const items=await listSavedStickers();
-        const filtered=items.filter(item=>(item.name||"").toLowerCase().includes(stickerSearch.toLowerCase()));
-        grid.innerHTML=filtered.length?filtered.map(item=>stickerTile({...item,preview:URL.createObjectURL(item.blob)},"saved")).join(""):'<div class="sticker-empty">No saved stickers. Add one from your device or browse online.</div>';
-      } else { const filtered=onlineStickerItems().filter(item=>(item.name+" "+item.code).toLowerCase().includes(stickerSearch.toLowerCase())); grid.innerHTML=filtered.map(item=>stickerTile(item,"online")).join("") || '<div class="sticker-empty">No matching stickers.</div>'; }
+      if(stickerCategory.startsWith("pack-") || stickerCategory==="online") {
+        const words=stickerCategory==="pack-funny"?["laughing","happy","crying","angry","thinking","party","celebrate"]:stickerCategory==="pack-cute"?["panda","cat","dog","fox","unicorn"]:stickerCategory==="pack-love"?["love","heart","thanks","praise"]:[];
+        const items=onlineStickerItems().filter(item=>!words.length||words.some(word=>item.name.toLowerCase().includes(word)));
+        const filtered=items.filter(item=>(item.name+" "+item.code).toLowerCase().includes(stickerSearch.toLowerCase()));
+        grid.innerHTML=`<button type="button" class="gboard-create-sticker" id="sticker-create-tile"><span class="create-sticker-plus">＋</span><b>Create<br>sticker</b></button>${filtered.map(item=>`<button type="button" class="gboard-sticker-tile" data-online-sticker-send="${esc(item.id)}" aria-label="Send ${esc(item.name)}"><img src="${esc(item.url)}" alt="" loading="lazy"></button>`).join("")}`;
+        return;
+      }
+      const items=await listSavedStickers();
+      const categoryItems=stickerCategory==="favorites"?items.filter(item=>favoriteStickerIds.includes(item.id)):items;
+      const filtered=categoryItems.filter(item=>(item.name||"").toLowerCase().includes(stickerSearch.toLowerCase()));
+      const tiles=filtered.map(item=>{
+        const url=URL.createObjectURL(item.blob); stickerObjectUrls.push(url);
+        return `<button type="button" class="gboard-sticker-tile" data-sticker-send="${esc(item.id)}" aria-label="Send ${esc(item.name||"sticker")}"><img src="${url}" alt="" loading="lazy"></button>`;
+      }).join("");
+      grid.innerHTML=`<button type="button" class="gboard-create-sticker" id="sticker-create-tile"><span class="create-sticker-plus">＋</span><b>Create<br>sticker</b></button>${tiles || `<div class="sticker-empty">Your recent stickers will appear here.</div>`}`;
     } catch(error) { grid.innerHTML=`<div class="sticker-empty">${esc(error.message||"Sticker library unavailable.")}</div>`; }
   }
+  async function loadGiphyResults(query="") {
+    const grid=$("#sticker-grid"); if(!grid)return;
+    grid.classList.remove("emoji-grid");
+    const apiKey=(localStorage.getItem("clawlink-giphy-api-key")||"").trim();
+    if(!apiKey) {
+      grid.innerHTML=`<div class="giphy-connect-state"><div class="giphy-state-icon">GIF</div><strong>GIFs are ready to connect</strong><p>Add your GIPHY API key to load trending GIFs and search results. The key stays in this app on this device.</p><button type="button" id="giphy-connect">Connect GIPHY</button><small>Powered by GIPHY</small></div>`;
+      $("#giphy-connect")?.addEventListener("click",()=>{
+        const key=window.prompt("Enter your GIPHY API key. It will be stored locally on this device.");
+        if(!key||!key.trim())return;
+        localStorage.setItem("clawlink-giphy-api-key",key.trim()); loadGiphyResults($("#sticker-search-input")?.value||"");
+      });
+      return;
+    }
+    const request=++gifRequestSequence;
+    grid.innerHTML='<div class="giphy-loading"><i></i><i></i><i></i><i></i><i></i><i></i></div>';
+    try {
+      const endpoint=query.trim()?"search":"trending";
+      const params=new URLSearchParams({api_key:apiKey,limit:"24",rating:"g",bundle:"messaging_non_clips"});
+      if(query.trim())params.set("q",query.trim());
+      const response=await fetch(`https://api.giphy.com/v1/gifs/${endpoint}?${params}`,{cache:"no-store"});
+      if(!response.ok)throw new Error(response.status===403?"GIPHY rejected this API key. Check the key and try again.":`GIF search failed (${response.status}).`);
+      const payload=await response.json();
+      if(request!==gifRequestSequence)return;
+      const results=payload.data||[];
+      if(!results.length){grid.innerHTML='<div class="sticker-empty">No GIFs found. Try another search.</div>';return;}
+      grid.innerHTML=`<div class="giphy-masonry">${results.map(gif=>{
+        const images=gif.images||{}; const preview=images.fixed_width_small?.webp||images.fixed_width_small?.url||images.preview_gif?.url||images.original?.url||"";
+        const mp4=images.original?.mp4||images.fixed_width?.mp4||images.downsized_small?.mp4||"";
+        const ratio=images.fixed_width_small?.width&&images.fixed_width_small?.height?Number(images.fixed_width_small.width)/Number(images.fixed_width_small.height):1;
+        return `<button type="button" class="giphy-tile" data-giphy-send="${esc(gif.id)}" data-giphy-mp4="${esc(mp4)}" data-giphy-url="${esc(images.original?.url||"")}" data-giphy-title="${esc(gif.title||"GIF")}" style="aspect-ratio:${Math.max(.62,Math.min(1.7,ratio))}"><img src="${esc(preview)}" alt="${esc(gif.title||"GIF")}" loading="lazy"><span>GIF</span></button>`;
+      }).join("")}</div><div class="giphy-credit">Powered by <b>GIPHY</b></div>`;
+    } catch(error) {
+      if(request!==gifRequestSequence)return;
+      grid.innerHTML=`<div class="sticker-empty">${esc(error.message||"Could not load GIFs.")}<button type="button" class="giphy-retry" id="giphy-retry">Try again</button></div>`;
+      $("#giphy-retry")?.addEventListener("click",()=>loadGiphyResults($("#sticker-search-input")?.value||""));
+    }
+  }
+  async function sendGiphyItem(button) {
+    const mp4=button.dataset.giphyMp4, fallback=button.dataset.giphyUrl;
+    const url=mp4||fallback;
+    if(!url)throw new Error("This GIF has no downloadable media rendition.");
+    const response=await fetch(url); if(!response.ok)throw new Error("Could not download this GIF.");
+    const blob=await response.blob(); if(blob.size>16*1024*1024)throw new Error("This GIF is too large to send.");
+    const data=await blobDataUrl(blob); const video=Boolean(mp4);
+    const result=parseJson(nativeCall("sendMedia",stickerPickerChatId,data,video?"reaction.mp4":"reaction.gif","",false,false),null);
+    if(!result||result.error)throw new Error(result?.error||"WhatsApp could not send this GIF.");
+    toast("GIF queued for WhatsApp.");
+  }
   function openStickerPicker(chat) {
-    stickerPickerChatId=chat.id; stickerPickerTab="saved"; $("#sticker-picker")?.remove();
+    stickerPickerChatId=chat.id; stickerPickerTab="emoji"; stickerCategory="recent"; stickerSearch=""; stickerSearchOpen=false;
+    $("#sticker-picker")?.remove();
     document.body.insertAdjacentHTML("beforeend",`
-      <div class="sticker-picker-backdrop" id="sticker-picker" role="dialog" aria-modal="true" aria-label="Sticker library">
+      <div class="sticker-picker-backdrop" id="sticker-picker" role="dialog" aria-modal="true" aria-label="Emoji, GIF and sticker picker">
         <section class="sticker-picker-sheet">
-          <header class="sticker-picker-header"><div><strong>Stickers</strong><small>Your collection stays on this device.</small></div><button id="sticker-picker-close" aria-label="Close stickers">×</button></header>
-          <nav class="sticker-picker-tabs"><button class="active" data-sticker-tab="saved">Saved</button><button data-sticker-tab="online">Online</button><button data-sticker-tab="emoji">Emoji</button><button id="sticker-add-local">＋ Add</button></nav>
-          <input id="sticker-search" class="sticker-search" type="search" placeholder="Search stickers or emojis" autocomplete="off">
-          <div class="sticker-grid" id="sticker-grid"></div>
-          <p class="sticker-credit">Online sticker artwork: OpenMoji (CC BY-SA 4.0). Saved stickers remain available offline.</p>
+          <div class="gboard-handle-wrap"><span class="gboard-handle"></span></div>
+          <header class="gboard-picker-header">
+            <button type="button" class="gboard-header-icon" id="sticker-search-toggle" aria-label="Search emoji, GIFs and stickers" title="Search">${iconSvg("search")}</button>
+            <nav class="gboard-segmented" aria-label="Choose emoji, GIF or stickers">
+              <button type="button" class="active" data-sticker-tab="emoji" aria-label="Emoji" title="Emoji">☻</button>
+              <button type="button" data-sticker-tab="gif" aria-label="GIFs">GIF</button>
+              <button type="button" data-sticker-tab="stickers" aria-label="Stickers" title="Stickers">${iconSvg("sticker")}</button>
+            </nav>
+            <button type="button" class="gboard-header-icon gboard-backspace" id="sticker-backspace" aria-label="Delete previous character" title="Delete"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4H9L2.5 12 9 20h12z"/><path d="m11 9 6 6m0-6-6 6"/></svg></button>
+            <button type="button" class="gboard-manage" id="sticker-manage" hidden>Manage</button>
+          </header>
+          <div class="gboard-search-row" id="gboard-search-row" hidden><span>${iconSvg("search")}</span><input id="sticker-search-input" type="search" placeholder="Search emoji, GIFs or stickers" autocomplete="off"><button type="button" id="sticker-search-clear" aria-label="Clear search">×</button></div>
+          <div class="sticker-grid gboard-picker-content" id="sticker-grid"></div>
+          <nav class="gboard-category-rail" id="gboard-category-rail" aria-label="Emoji categories">${emojiCategoryMarkup()}</nav>
           <input id="sticker-local-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
         </section>
       </div>`);
     const picker=$("#sticker-picker");
-    $("#sticker-picker-close")?.addEventListener("click",()=>picker.remove());
-    picker?.addEventListener("click",event=>{if(event.target===picker)picker.remove();});
+    const close=()=>{revokeStickerObjectUrls();picker?.remove();};
+    $(".gboard-handle-wrap",picker)?.addEventListener("click",close);
+    picker?.addEventListener("click",event=>{if(event.target===picker)close();});
     $$("[data-sticker-tab]",picker).forEach(button=>button.addEventListener("click",()=>{
-      stickerPickerTab=button.dataset.stickerTab;
-      stickerSearch=""; const search=$("#sticker-search",picker); if(search)search.value="";
+      stickerPickerTab=button.dataset.stickerTab; stickerSearch="";
+      const search=$("#sticker-search-input"); if(search)search.value="";
       $$("[data-sticker-tab]",picker).forEach(tab=>tab.classList.toggle("active",tab===button));
-      if(stickerPickerTab==="emoji")renderEmojiGrid();else renderStickerGrid();
+      $("#sticker-manage").hidden=stickerPickerTab!=="stickers";
+      $("#sticker-backspace").hidden=stickerPickerTab==="stickers";
+      $("#gboard-category-rail").hidden=stickerPickerTab==="gif";
+      if(stickerPickerTab==="emoji") { $("#gboard-category-rail").innerHTML=emojiCategoryMarkup(); renderEmojiGrid(); }
+      else if(stickerPickerTab==="gif")loadGiphyResults("");
+      else { $("#gboard-category-rail").innerHTML=stickerCategoryMarkup(); stickerCategory="recent"; renderStickerGrid(); }
     }));
-    $("#sticker-add-local")?.addEventListener("click",()=>$("#sticker-local-file")?.click());
-    $("#sticker-search")?.addEventListener("input",event=>{stickerSearch=event.target.value; if(stickerPickerTab==="emoji")renderEmojiGrid(); else renderStickerGrid();});
-    function renderEmojiGrid(){const grid=$("#sticker-grid",picker);if(!grid)return;const groups=stickerSearch?Object.entries(EMOJI_GROUPS).map(([name,items])=>[name,items.filter(e=>e.includes(stickerSearch))]).filter(x=>x[1].length):[["Recently used",recentEmojis],...Object.entries(EMOJI_GROUPS)];grid.classList.add("emoji-grid");grid.innerHTML=groups.map(([name,items])=>"<section class=\"emoji-group\"><h4>"+esc(name)+"</h4><div>"+items.map(e=>"<button type=\"button\" class=\"emoji-choice\" data-emoji=\""+esc(e)+"\">"+e+"</button>").join("")+"</div></section>").join("")||"<div class=\"sticker-empty\">No matching emoji.</div>";}
+    $("#sticker-search-toggle")?.addEventListener("click",()=>{
+      stickerSearchOpen=!stickerSearchOpen; $("#gboard-search-row").hidden=!stickerSearchOpen;
+      if(stickerSearchOpen)$("#sticker-search-input")?.focus();
+      else {stickerSearch="";const input=$("#sticker-search-input");if(input)input.value=""; if(stickerPickerTab==="emoji")renderEmojiGrid();else if(stickerPickerTab==="gif")loadGiphyResults("");else renderStickerGrid();}
+    });
+    $("#sticker-search-input")?.addEventListener("input",event=>{
+      stickerSearch=event.target.value;
+      if(stickerPickerTab==="emoji")renderEmojiGrid();
+      else if(stickerPickerTab==="gif") {clearTimeout(window.__clawGifSearchTimer);window.__clawGifSearchTimer=setTimeout(()=>loadGiphyResults(stickerSearch),420);}
+      else renderStickerGrid();
+    });
+    $("#sticker-search-clear")?.addEventListener("click",()=>{stickerSearch="";const input=$("#sticker-search-input");if(input)input.value="";if(stickerPickerTab==="emoji")renderEmojiGrid();else if(stickerPickerTab==="gif")loadGiphyResults("");else renderStickerGrid();});
+    $("#sticker-backspace")?.addEventListener("click",()=>{
+      const input=$("#chat-input");if(!input)return;
+      const start=input.selectionStart??input.value.length,end=input.selectionEnd??input.value.length;
+      if(start!==end)input.value=input.value.slice(0,start)+input.value.slice(end);
+      else if(start>0){const chars=Array.from(input.value.slice(0,start));chars.pop();const prefix=chars.join("");input.value=prefix+input.value.slice(end);input.setSelectionRange(prefix.length,prefix.length);}
+      input.dispatchEvent(new Event("input",{bubbles:true}));input.focus();
+    });
+    $("#sticker-manage")?.addEventListener("click",()=>$("#sticker-local-file")?.click());
     $("#sticker-local-file")?.addEventListener("change",async event=>{
-      const file=event.target.files?.[0]; if(!file)return;
-      if(!file.type.startsWith("image/")||file.size>8*1024*1024){toast("Choose an image sticker smaller than 8 MB.","error");event.target.value="";return;}
+      const files=Array.from(event.target.files||[]);if(!files.length)return;
       try {
-        await saveStickerRecord({id:`local-${uid()}`,name:file.name||"My sticker",blob:file,mime:file.type,source:"device"});
-        stickerPickerTab="saved"; $$("[data-sticker-tab]",picker).forEach(tab=>tab.classList.toggle("active",tab.dataset.stickerTab==="saved"));
-        await renderStickerGrid(); toast("Sticker saved to your local library.");
+        for(const file of files){if(!file.type.startsWith("image/")||file.size>8*1024*1024)continue;await saveStickerRecord({id:`local-${uid()}`,name:file.name||"My sticker",blob:file,mime:file.type,source:"device"});}
+        await renderStickerGrid();toast("Sticker added to your library.");
       } catch(error){toast(error.message||"Could not save sticker.","error");}
       event.target.value="";
     });
+    $("#gboard-category-rail")?.addEventListener("click",event=>{
+      const stickerButton=event.target.closest("[data-sticker-category]");
+      if(stickerButton){stickerCategory=stickerButton.dataset.stickerCategory;$$("[data-sticker-category]",picker).forEach(item=>item.classList.toggle("active",item===stickerButton));renderStickerGrid();return;}
+      const button=event.target.closest("[data-emoji-category]");if(!button)return;
+      const id=button.dataset.emojiCategory;
+      if(id==="recent")$("#emoji-section-recent")?.scrollIntoView({block:"start",behavior:"smooth"});
+      else $(`#emoji-section-${id}`)?.scrollIntoView({block:"start",behavior:"smooth"});
+      $$("[data-emoji-category]",picker).forEach(item=>item.classList.toggle("active",item===button));
+    });
+    $("#sticker-grid")?.addEventListener("contextmenu",event=>{
+      const tile=event.target.closest("[data-sticker-send]");if(!tile)return;
+      event.preventDefault();const id=tile.dataset.stickerSend;
+      favoriteStickerIds=favoriteStickerIds.includes(id)?favoriteStickerIds.filter(x=>x!==id):[...favoriteStickerIds,id];
+      localStorage.setItem("clawlink-favorite-stickers",JSON.stringify(favoriteStickerIds));
+      toast(favoriteStickerIds.includes(id)?"Added to favourites.":"Removed from favourites.");
+      renderStickerGrid();
+    });
     $("#sticker-grid")?.addEventListener("click",async event=>{
-      const emoji=event.target.closest("[data-emoji]"); if(emoji){const value=emoji.dataset.emoji;recentEmojis=[value,...recentEmojis.filter(x=>x!==value)].slice(0,32);localStorage.setItem("clawlink-recent-emojis",JSON.stringify(recentEmojis));const input=$("#chat-input");if(input){const start=input.selectionStart??input.value.length,end=input.selectionEnd??input.value.length;input.value=input.value.slice(0,start)+value+input.value.slice(end);input.setSelectionRange(start+value.length,start+value.length);input.dispatchEvent(new Event("input",{bubbles:true}));input.focus();}return;}
+      const emoji=event.target.closest("[data-emoji]");
+      if(emoji){
+        const value=emoji.dataset.emoji;recentEmojis=[value,...recentEmojis.filter(x=>x!==value)].slice(0,32);
+        localStorage.setItem("clawlink-recent-emojis",JSON.stringify(recentEmojis));
+        const input=$("#chat-input");if(input){const start=input.selectionStart??input.value.length,end=input.selectionEnd??input.value.length;input.value=input.value.slice(0,start)+value+input.value.slice(end);input.setSelectionRange(start+value.length,start+value.length);input.dispatchEvent(new Event("input",{bubbles:true}));input.focus();}
+        return;
+      }
+      if(event.target.closest("#sticker-create-tile")){ $("#sticker-local-file")?.click(); return; }
       const send=event.target.closest("[data-sticker-send]");
-      const remove=event.target.closest("[data-sticker-remove]");
-      const save=event.target.closest("[data-sticker-save]");
-      const onlineSend=event.target.closest("[data-sticker-online-send]");
+      const online=event.target.closest("[data-online-sticker-send]");
+      const gif=event.target.closest("[data-giphy-send]");
       if(stickerPickerBusy)return;
       try {
-        if(send){
-          stickerPickerBusy=true;
-          const item=(await listSavedStickers()).find(x=>x.id===send.dataset.stickerSend);
-          if(!item)throw new Error("Saved sticker is unavailable.");
-          await sendStickerBlob(stickerPickerChatId,item.blob,item.name,$("#chat-input")?.value.trim()||""); picker.remove();
-        } else if(remove){await deleteStickerRecord(remove.dataset.stickerRemove);await renderStickerGrid();}
-        else if(save||onlineSend){
-          stickerPickerBusy=true;
-          const item=onlineStickerItems().find(x=>x.id===(save||onlineSend).dataset[save?"stickerSave":"stickerOnlineSend"]);
-          if(!item)throw new Error("Sticker not found.");
-          const response=await fetch(item.url); if(!response.ok)throw new Error("Could not download this online sticker.");
-          const blob=await response.blob();
-          if(save){await saveStickerRecord({id:item.id,name:item.name,blob,mime:blob.type||"image/png",source:"openmoji",sourceUrl:item.url});toast("Saved for offline use.");await renderStickerGrid();}
-          else {await sendStickerBlob(stickerPickerChatId,blob,`${item.code}.png`,$("#chat-input")?.value.trim()||"");picker.remove();}
-        }
-      } catch(error){toast(error.message||"Sticker action failed.","error");}
+        stickerPickerBusy=true;
+        if(send){const item=(await listSavedStickers()).find(x=>x.id===send.dataset.stickerSend);if(!item)throw new Error("Saved sticker is unavailable.");await sendStickerBlob(stickerPickerChatId,item.blob,item.name,"");close();}
+        else if(online){const item=onlineStickerItems().find(x=>x.id===online.dataset.onlineStickerSend);if(!item)throw new Error("Sticker not found.");const response=await fetch(item.url);if(!response.ok)throw new Error("Could not load this sticker.");await sendStickerBlob(stickerPickerChatId,await response.blob(),`${item.code}.png`,"");close();}
+        else if(gif){await sendGiphyItem(gif);close();}
+      } catch(error){toast(error.message||"Media action failed.","error");}
       finally{stickerPickerBusy=false;}
     });
-    if(stickerPickerTab==="emoji")renderEmojiGrid();else renderStickerGrid();
+    if(stickerPickerTab==="emoji")renderEmojiGrid();
   }
 
   function renderChatDock(chat) {
@@ -1220,16 +1370,29 @@
     return out.join('');
   }
 
+  function setAssistantOrbState(nextState, label) {
+    const stage = $("#assistant-orb-stage");
+    const status = $("#assistant-orb-status");
+    if (!stage) return;
+    stage.dataset.state = nextState;
+    if (status) status.textContent = label || ({ idle: "Ready when you are", listening: "Listening to your thoughts", thinking: "Thinking through it", responding: "Putting it together", paused: "AI is paused" }[nextState] || "Ready when you are");
+  }
+
   function renderAssistant() {
     const content = $("#assistant-content");
     if (!content) return;
     const renderKey = JSON.stringify(state.assistant.map(m => [m.role, m.body, m.timestamp, m.fromMe]));
+    const page = $("#page-assistant");
+    if (page) page.classList.toggle("assistant-has-history", state.assistant.length > 0);
+    if (state.settings.aiEnabled === false) setAssistantOrbState("paused");
+    else if (state.assistantLoading) setAssistantOrbState("thinking");
+    else setAssistantOrbState("idle");
     if (content.dataset.renderKey === renderKey) return;
     const scroll = $("#assistant-scroll");
     const wasNearBottom = !scroll || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 100;
     content.dataset.renderKey = renderKey;
     if (!state.assistant.length) {
-      content.innerHTML = `<div class="assistant-welcome"><div class="assistant-logo" data-icon="sparkles"></div><h2>What can I help you with?</h2><p>Think through a reply, summarize a conversation, or turn a rough thought into something clear. You decide what gets sent.</p></div>`;
+      content.innerHTML = `<div class="assistant-welcome"><span class="assistant-welcome-kicker">YOUR AI WORKSPACE</span><h2>What’s on your mind?</h2><p>Think out loud, explore an idea, or get help with the next thing you need to do.</p></div>`;
       hydrateIcons(content);
       return;
     }
@@ -1277,6 +1440,7 @@
     const clean = text.trim();
     if ((!clean && !assistantAttachments.length) || state.assistantLoading) return;
     state.assistantLoading = true;
+    setAssistantOrbState("thinking", "Thinking through it");
     const attachments = assistantAttachments.splice(0);
     const display = clean || (attachments.length ? "Please review the attached file(s)." : "");
     state.assistant.push({ role: "user", body: display + (attachments.length ? " [" + attachments.map(file => file.name).join(", ") + "]" : ""), timestamp: Date.now() });
@@ -1288,7 +1452,7 @@
       nativeCall("askAssistant", clean, "", requestId, JSON.stringify(attachments));
     } else {
       setTimeout(() => {
-        state.assistantLoading = false; stopAssistantTypingSound(); playAssistantSample("reply");
+        state.assistantLoading = false; setAssistantOrbState("idle"); stopAssistantTypingSound(); playAssistantSample("reply");
         state.assistant.push({ role:"assistant", body:"Attachments can be processed in the Android app when the AI provider is configured.", timestamp:Date.now() }); renderAssistant();
       }, 850);
     }
@@ -2340,6 +2504,7 @@
           if (payload.error) toast(payload.error, "error");
           loadSnapshot();
           renderAssistant();
+          setAssistantOrbState(payload.error ? "idle" : "responding", payload.error ? "Ready when you are" : "Response received");
         } else if (payload.kind === "test") {
           applyTestResult(payload);
         } else if (payload.error) {
@@ -2580,7 +2745,10 @@
     $("#assistant-input").addEventListener("input", event => {
       playAssistantKey();
       event.target.style.height = "auto";
-      event.target.style.height = `${Math.min(event.target.scrollHeight, 140)}px`;
+      const maxHeight = Math.round(window.innerHeight * 0.38);
+      event.target.style.height = `${Math.min(event.target.scrollHeight, maxHeight)}px`;
+      event.target.style.overflowY = event.target.scrollHeight > maxHeight ? "auto" : "hidden";
+      setAssistantOrbState(event.target.value.trim() ? "listening" : "idle");
       syncAssistantComposer();
     });
     let assistantRecorder = null, assistantChunks = [];

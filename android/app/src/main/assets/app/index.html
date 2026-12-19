@@ -71,6 +71,13 @@
         <div class="assistant-topbar"><div><p class="eyebrow">AI WORKSPACE</p><strong>ClawLink Assistant</strong></div><button class="icon-button soft" id="assistant-control-button" type="button" aria-label="AI controls" aria-expanded="false" title="AI controls"><span data-icon="more"></span></button></div>
         <div class="assistant-control-menu" id="assistant-control-menu" hidden><div class="assistant-control-heading"><div><strong>AI controls</strong><small>Pause all AI activity across ClawLink</small></div></div><label class="assistant-global-toggle"><span><b>Global AI switch</b><small id="assistant-global-status">AI is active</small></span><input type="checkbox" id="assistant-global-enabled" checked><i aria-hidden="true"></i></label><p class="assistant-control-note">Turning AI off blocks assistant requests and automated AI replies, including queued work that has not started. WhatsApp messaging and syncing remain available.</p><button type="button" class="assistant-control-settings" data-open-settings="automation">Open AI settings</button></div>
         <div class="assistant-scroll" id="assistant-scroll">
+          <div class="assistant-orb-stage" id="assistant-orb-stage" data-state="idle" aria-live="polite">
+            <div class="assistant-orb-halo" aria-hidden="true"></div>
+            <div class="assistant-orb" role="img" aria-label="A rotating view of planet Earth">
+              <span class="assistant-orb-core"></span><span class="assistant-orb-ring assistant-orb-ring-a"></span><span class="assistant-orb-ring assistant-orb-ring-b"></span><span class="assistant-orb-glint"></span>
+            </div>
+            <div class="assistant-orb-caption"><span class="assistant-orb-name">CLAWLINK</span><span class="assistant-orb-status" id="assistant-orb-status">Ready when you are</span></div>
+          </div>
           <div class="assistant-content" id="assistant-content"></div>
         </div>
         <div class="assistant-composer-wrap">
