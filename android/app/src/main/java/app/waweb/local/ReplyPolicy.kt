@@ -5,6 +5,7 @@ data class PolicyConfig(
     val directScope: String,
     val groupScope: String,
     val quietHours: Boolean,
+    val selectedChatIds: Set<String> = emptySet(),
 )
 
 data class PolicyDecision(val allowed: Boolean, val reason: String)
@@ -45,9 +46,14 @@ object ReplyPolicy {
         isKnownChat: Boolean,
         isMentioned: Boolean,
         chatMode: String,
+        isChannel: Boolean = false,
+        chatId: String = "",
     ): PolicyDecision {
         if (!config.automationEnabled) return PolicyDecision(false, "Automation is off")
         if (config.quietHours) return PolicyDecision(false, "Quiet hours are active")
+        // Channel/newsletter automated sending is not enabled: WhatsApp's channel
+        // send path is not verified for unattended replies.
+        if (isChannel) return PolicyDecision(false, "Channel chats are not automated")
         if (chatMode == NEVER) return PolicyDecision(false, "AI is disabled for this chat")
         if (chatMode == ALWAYS) return PolicyDecision(true, "Chat override: always")
 
@@ -59,7 +65,11 @@ object ReplyPolicy {
             } else {
                 PolicyDecision(false, "Not a new direct conversation")
             }
-            "SELECTED" -> PolicyDecision(false, "Chat is not selected")
+            "SELECTED" -> if (chatId.isNotBlank() && chatId in config.selectedChatIds) {
+                PolicyDecision(true, "Chat is on the AI reply allowlist")
+            } else {
+                PolicyDecision(false, "Chat is not on the AI reply allowlist")
+            }
             "MENTIONS" -> if (isGroup && isMentioned) {
                 PolicyDecision(true, "Mentioned in group")
             } else {

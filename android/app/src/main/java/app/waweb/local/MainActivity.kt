@@ -58,6 +58,7 @@ class MainActivity : Activity(), AppBridge.Host {
     private var appFileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebPermissionRequest: PermissionRequest? = null
     private var pendingExportContent: String? = null
+    private var pendingSharePayload: String? = null
 
     private val listener = AppEventListener { type, payload ->
         if (!::appView.isInitialized) return@AppEventListener
@@ -105,6 +106,55 @@ class MainActivity : Activity(), AppBridge.Host {
         app.engine.start()
         if (app.settings.current().backgroundSync) runCatching { SessionService.start(this) }
         requestNotificationPermission()
+        handleShareIntent(intent)
+        openAttentionTarget(intent)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+        openAttentionTarget(intent)
+    }
+
+    private fun handleShareIntent(source: Intent?) {
+        if (source == null || source.action !in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) return
+        val uri = source.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: source.clipData?.getItemAt(0)?.uri ?: return
+        runCatching {
+            val mime = contentResolver.getType(uri) ?: source.type ?: "application/octet-stream"
+            val name = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            } ?: "Shared file"
+            val bytes = contentResolver.openInputStream(uri)?.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192); var total = 0
+                while (true) { val count = input.read(buffer); if (count < 0) break; total += count; require(total <= 16 * 1024 * 1024); out.write(buffer, 0, count) }
+                out.toByteArray()
+            } ?: return
+            val payload = JSONObject().put("name", name).put("mime", mime)
+                .put("data", "data:$mime;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+            pendingSharePayload = payload.toString()
+            if (::appView.isInitialized) deliverPendingShare()
+        }
+    }
+
+    private fun deliverPendingShare() {
+        val payload = pendingSharePayload ?: return
+        if (!::appView.isInitialized) return
+        appView.postDelayed({
+            appView.evaluateJavascript("window.ClawLinkApp && window.ClawLinkApp.receiveShare($payload);", null)
+            pendingSharePayload = null
+        }, 650)
+    }
+
+    private fun openAttentionTarget(source: Intent?) {
+        val chatId = source?.getStringExtra("attention_chat_id")?.takeIf { it.isNotBlank() } ?: return
+        if (!::appView.isInitialized) return
+        appView.postDelayed({
+            if (::appView.isInitialized) appView.evaluateJavascript(
+                "window.ClawLinkApp && window.ClawLinkApp.openChatFromNotification(${JSONObject.quote(chatId)});", null,
+            )
+        }, 900)
     }
 
     private fun initialDarkIcons(): Boolean {
@@ -174,7 +224,7 @@ class MainActivity : Activity(), AppBridge.Host {
             setPadding(dp(10), 0, dp(10), 0)
         }
         titleBlock.addView(TextView(this).apply {
-            text = "WhatsApp Web"
+            text = "ClawLink connection"
             setTextColor(Color.WHITE)
             textSize = 18f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -188,7 +238,7 @@ class MainActivity : Activity(), AppBridge.Host {
         titleBlock.addView(liveStatus)
         header.addView(back, LinearLayout.LayoutParams(dp(48), dp(48)))
         header.addView(titleBlock, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        header.addView(iconButton(R.drawable.ic_refresh, "Reload WhatsApp") { app.engine.reconnect() }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        header.addView(iconButton(R.drawable.ic_refresh, "Refresh connection") { app.engine.reconnect() }, LinearLayout.LayoutParams(dp(48), dp(48)))
         liveContainer = FrameLayout(this)
         liveShell.addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64)))
         liveShell.addView(liveContainer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -236,6 +286,7 @@ class MainActivity : Activity(), AppBridge.Host {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 applyInsetsToWeb()
+                deliverPendingShare()
             }
         }
         appView.webChromeClient = object : WebChromeClient() {
@@ -335,13 +386,12 @@ class MainActivity : Activity(), AppBridge.Host {
     }
 
     override fun showWhatsApp(chatId: String) {
-        showingLive = true
-        appView.visibility = View.GONE
-        appView.onPause()
-        liveShell.visibility = View.VISIBLE
-        liveStatus.text = app.engine.stateJson().optString("detail")
-        app.engine.attach(liveContainer, this)
-        if (chatId.isNotBlank()) liveContainer.postDelayed({ app.engine.openChat(chatId) }, 500)
+        // Legacy bridge entry point. Keep the raw WhatsApp Web surface hidden;
+        // all user-facing navigation and messaging remain inside ClawLink.
+        showingLive = false
+        app.engine.requestLive()
+        showApp()
+        if (chatId.isNotBlank()) app.engine.openChat(chatId)
     }
 
     override fun showApp() {
@@ -452,7 +502,7 @@ class MainActivity : Activity(), AppBridge.Host {
             if (uri != null) {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                 app.settings.update(org.json.JSONObject().put("localArchiveUri", uri.toString()))
-                app.archive.flush()
+                app.archive.destinationChanged()
                 appView.evaluateJavascript("window.ClawLinkApp && window.ClawLinkApp.onNativeEvent(\"archiveStatus\", ${app.archive.statusJson()})", null)
             }
         } else {

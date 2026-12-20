@@ -20,6 +20,181 @@
     try { AndroidWA[method](JSON.stringify(value)); }
     catch (e) { log('bridge ' + method + ': ' + e); }
   }
+
+  // Keep pairing inside ClawLink: forward only the live QR image, never expose
+  // the WhatsApp Web page itself. QR payloads stay in memory and are cleared
+  // by the native connection-state handler as soon as pairing succeeds.
+  var lastPairingQr = '';
+  var lastPairingQrSentAt = 0;
+  function pollPairingQr() {
+    try {
+      if (phonePairing && phonePairing.number) return;
+      if (typeof window.require !== 'function') return;
+      var socket = window.require('WAWebSocketModel').Socket;
+      var state = String(socket && socket.state || '').toUpperCase();
+      if (state.indexOf('UNPAIRED') === -1) return;
+      var canvases = Array.prototype.slice.call(document.querySelectorAll('canvas')).filter(function (canvas) {
+        return canvas.width >= 160 && canvas.height >= 160 &&
+          canvas.width <= 600 && canvas.height <= 600 &&
+          Math.abs(canvas.width - canvas.height) <= 20;
+      }).sort(function (a, b) { return b.width - a.width; });
+      if (!canvases.length) return;
+      var data = canvases[0].toDataURL('image/png');
+      var now = Date.now();
+      if (!data || data.length < 1000 || data.length > 250000) return;
+      if (data === lastPairingQr && now - lastPairingQrSentAt < 10000) return;
+      lastPairingQr = data;
+      lastPairingQrSentAt = now;
+      emit('onQr', { data: data });
+    } catch (e) {}
+  }
+  if (!window.__clawLinkQrPoll) window.__clawLinkQrPoll = setInterval(pollPairingQr, 1400);
+
+  // Phone-number pairing is driven through WhatsApp's own rendered linking UI.
+  // ClawLink never fabricates a code; it only forwards a code actually rendered
+  // by the WhatsApp page. Keep the phone number and code in memory only.
+  var phonePairing = { number: '', started: false, code: '', lastStatus: '', timer: null };
+  function visible(el) {
+    if (!el) return false;
+    var r = el.getBoundingClientRect(), st = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
+  }
+  function textOf(el) { return String(el && (el.innerText || el.textContent) || '').replace(/\s+/g, ' ').trim(); }
+  function findAction(words) {
+    var nodes = Array.prototype.slice.call(document.querySelectorAll('button,[role="button"],[role="link"],a'));
+    return nodes.find(function (el) {
+      var t = textOf(el).toLowerCase();
+      var aria = String(el.getAttribute('aria-label') || '').toLowerCase();
+      var title = String(el.getAttribute('title') || '').toLowerCase();
+      return visible(el) && words.some(function (w) {
+        return t === w || t.indexOf(w) !== -1 || aria === w || aria.indexOf(w) !== -1 || title.indexOf(w) !== -1;
+      });
+    });
+  }
+  function setControlledInput(input, value) {
+    input.focus();
+    var proto = input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    var descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
+    if (descriptor && descriptor.set) descriptor.set.call(input, value);
+    else input.value = value;
+    var event;
+    try { event = new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }); }
+    catch (_) { event = new Event('input', { bubbles: true }); }
+    input.dispatchEvent(event);
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  function findPhoneInput() {
+    var selectors = 'input,textarea,[role="textbox"],[contenteditable="true"]';
+    var nodes = Array.prototype.slice.call(document.querySelectorAll(selectors)).filter(visible);
+    return nodes.find(function (el) {
+      var hint = [
+        el.type, el.placeholder, el.getAttribute('aria-label'), el.getAttribute('name'),
+        el.getAttribute('data-testid'), el.getAttribute('autocomplete'),
+        textOf(el.labels && el.labels[0])
+      ].join(' ').toLowerCase();
+      return /phone|telephone|mobile|number|tel/.test(hint) &&
+        !/search|message|chat/.test(hint);
+    }) || nodes.find(function (el) {
+      return /^(tel|number)$/.test(String(el.type || '').toLowerCase());
+    });
+  }
+  function pairStatus(status, extra) {
+    if (phonePairing.lastStatus === status) return;
+    phonePairing.lastStatus = status;
+    emit('onPairingStatus', { status: status, detail: extra || '' });
+  }
+  function readRenderedPairingCode() {
+    var nodes = Array.prototype.slice.call(document.querySelectorAll('body *')).filter(visible);
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (el.children.length > 2) continue;
+      var t = textOf(el);
+      if (t.length > 20 || t.length < 6) continue;
+      var compact = t.replace(/[\s-]/g, '').toUpperCase();
+      var nearby = textOf(el.parentElement).toLowerCase();
+      var contextual = /code|link|device/.test(nearby) || /code|link|device/.test(textOf(el).toLowerCase());
+      if (contextual && /^[A-Z0-9]{8}$/.test(compact)) {
+        if (compact !== phonePairing.code) {
+          phonePairing.code = compact;
+          emit('onPairingCode', { code: compact });
+          pairStatus('CODE_READY', 'Enter this code in WhatsApp on your primary phone.');
+        }
+        return;
+      }
+    }
+  }
+  var pairingDiagSent = false;
+  function runPhonePairing() {
+    if (!phonePairing.number) return;
+    if (!pairingDiagSent) {
+      pairingDiagSent = true;
+      var diagInputs = Array.prototype.slice.call(document.querySelectorAll('input')).map(function (el) { return {type:el.type, placeholder:el.placeholder, aria:el.getAttribute('aria-label'), name:el.name, role:el.getAttribute('role'), visible:visible(el)}; });
+      var diagActions = Array.prototype.slice.call(document.querySelectorAll('button,[role=\"button\"],a,[role=\"textbox\"]')).filter(visible).map(function (el) { return {tag:el.tagName, role:el.getAttribute('role'), aria:el.getAttribute('aria-label'), text:textOf(el).slice(0,100)}; }).slice(0,35);
+      log('PAIR_DIAG', JSON.stringify({title:document.title, body:textOf(document.body).slice(0,1800), inputs:diagInputs, actions:diagActions}));
+    }
+    var bodyText = textOf(document.body).toLowerCase();
+    if (/unable to connect|check your internet|no internet|connection lost|something went wrong/.test(bodyText)) {
+      pairStatus('WAITING_FOR_NETWORK', 'WhatsApp Web is not connected yet. Check your internet connection.');
+      return;
+    }
+    if (/link with phone number/.test(bodyText) && !phonePairing.started) {
+      var action = findAction(['link with phone number', 'link with phone']);
+      if (action) {
+        phonePairing.started = true;
+        action.click();
+        pairStatus('OPENING_NUMBER_FORM', 'Opening WhatsApp phone-number linking.');
+        return;
+      }
+    }
+    var phoneInput = findPhoneInput();
+    if (phoneInput && !phonePairing.submitted) {
+      setControlledInput(phoneInput, phonePairing.number);
+      // React-controlled inputs can render asynchronously; wait briefly before
+      // pressing the action so the visible form state has time to update.
+      phonePairing.submitted = true;
+      setTimeout(function () {
+        if (!phonePairing.number) return;
+        var submit = findAction(['next', 'continue']);
+        if (submit && !submit.disabled && submit.getAttribute('aria-disabled') !== 'true') {
+          submit.click();
+          pairStatus('WAITING_FOR_CODE', 'Waiting for WhatsApp to generate the linking code.');
+        } else {
+          phonePairing.submitted = false;
+          pairStatus('ENTERING_NUMBER', 'Entering your number into WhatsApp.');
+        }
+      }, 350);
+      return;
+    }
+    readRenderedPairingCode();
+  }
+  window.__clawLinkRequestPhonePairing = function (number) {
+    var value = String(number || '').replace(/[^\d+]/g, '');
+    if (!/^\+?\d{7,15}$/.test(value)) {
+      emit('onPairingStatus', { status: 'ERROR', detail: 'Enter a valid phone number with country code.' });
+      return false;
+    }
+    if (phonePairing.timer) clearInterval(phonePairing.timer);
+    pairingDiagSent = false;
+    phonePairing = { number: value, started: false, submitted: false, code: '', lastStatus: '', timer: null };
+    pairStatus('STARTING', 'Opening WhatsApp phone-number linking.');
+    var attempts = 0;
+    phonePairing.timer = setInterval(function () {
+      attempts++;
+      runPhonePairing();
+      if (phonePairing.code || attempts > 180) {
+        clearInterval(phonePairing.timer);
+        phonePairing.timer = null;
+        if (!phonePairing.code && attempts > 180) pairStatus('ERROR', 'WhatsApp did not provide a linking code. Try again or use QR pairing.');
+      }
+    }, 1000);
+    return true;
+  };
+  window.__clawLinkCancelPhonePairing = function () {
+    if (phonePairing.timer) clearInterval(phonePairing.timer);
+    phonePairing = { number: '', started: false, submitted: false, code: '', lastStatus: '', timer: null };
+    emit('onPairingStatus', { status: 'CANCELLED', detail: 'Phone-number pairing cancelled.' });
+  };
+
   function serialized(id) {
     if (!id) return '';
     if (typeof id === 'string') return id;
@@ -60,7 +235,7 @@
   var senderAvatarWorkers = 0;
   var MEDIA_TYPES = { image: 1, video: 1, ptt: 1, audio: 1, document: 1, sticker: 1 };
   var MEDIA_LABELS = { image: 'Photo', video: 'Video', ptt: 'Voice message', audio: 'Audio', document: 'Document', sticker: 'Sticker' };
-  var MEDIA_MAX_BYTES = 12 * 1024 * 1024;
+  var MEDIA_MAX_BYTES = 60 * 1024 * 1024;
   var mediaAttempted = Object.create(null);
   var mediaPending = Object.create(null);
   var mediaQueue = [];
@@ -71,7 +246,8 @@
     return value.split('@')[0].split(':')[0];
   }
   function phoneFromWid(id) {
-    var value = serialized(id);
+    var value = serialized(id).trim();
+    if (/^\+?\d{6,15}$/.test(value)) return value.charAt(0) === '+' ? value : '+' + value;
     if (/@(c\.us|s\.whatsapp\.net)$/.test(value)) {
       var user = widUser(value);
       if (/^\d{6,15}$/.test(user)) return '+' + user;
@@ -154,7 +330,7 @@
     var display = name || phone;
     if (!display && senderId) {
       var digits = senderId.replace(/\D/g, '');
-      display = isGroup ? (digits.length >= 4 ? 'Member ' + digits.slice(-4) : 'Group participant') : 'WhatsApp contact';
+      display = isGroup ? 'Group member' : 'Unknown contact';
     }
     if (senderId) {
       if (phone) senderPhoneCache[senderId] = phone;
@@ -329,59 +505,61 @@
     if (!messageId) return;
     var chatId = msgChatId(msg);
     if (!chatId) return;
-    var mo = msg.mediaObject || null;
-    var mimetype = msg.mimetype || (msg.mediaData && msg.mediaData.mimetype) || 'application/octet-stream';
-    var filename = msg.filename || (msg.mediaData && msg.mediaData.filename) || (mo && mo.filename) || '';
-    try {
-      var Cache = window.require('WAWebMediaInMemoryBlobCache').InMemoryMediaBlobCache;
-      if (!Cache) return;
-      var filehash = mo && mo.filehash;
-      if (!filehash || !Cache.has(filehash)) {
-        try {
-          await msg.downloadMedia({
-            downloadEvenIfExpensive: true,
-            isUserInitiated: true,
-            isAutoDownload: false,
-            shouldThrowAbortError: false
-          });
-        } catch (e) {}
-      }
-      mo = msg.mediaObject || mo;
-      filehash = (mo && mo.filehash) || filehash;
-      if (!filehash) return;
-      var url = null;
-      try { url = Cache.getOrCreateURL(filehash); } catch (e) {}
-      if (!url) return;
-      var response = await fetch(url);
-      if (!response.ok) return;
-      var blob = await response.blob();
-      if (!blob || blob.size <= 0) return;
-      if (blob.size > MEDIA_MAX_BYTES) {
+    var lastError = null;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        var mo = msg.mediaObject || null;
+        var mimetype = msg.mimetype || (msg.mediaData && msg.mediaData.mimetype) || 'application/octet-stream';
+        var filename = msg.filename || (msg.mediaData && msg.mediaData.filename) || (mo && mo.filename) || '';
+        var Cache = window.require('WAWebMediaInMemoryBlobCache').InMemoryMediaBlobCache;
+        if (!Cache) throw new Error('WhatsApp media cache unavailable');
+        var filehash = mo && mo.filehash;
+        if (!filehash || !Cache.has(filehash)) {
+          try {
+            await msg.downloadMedia({
+              downloadEvenIfExpensive: true,
+              isUserInitiated: true,
+              isAutoDownload: false,
+              shouldThrowAbortError: false
+            });
+          } catch (e) { lastError = e; }
+        }
+        mo = msg.mediaObject || mo;
+        filehash = (mo && mo.filehash) || filehash;
+        if (!filehash) throw lastError || new Error('WhatsApp did not expose a media cache key');
+        var url = null;
+        try { url = Cache.getOrCreateURL(filehash); } catch (e) { lastError = e; }
+        if (!url) throw lastError || new Error('WhatsApp media URL unavailable');
+        var response = await fetch(url);
+        if (!response.ok) throw new Error('WhatsApp media cache returned ' + response.status);
+        var blob = await response.blob();
+        if (!blob || blob.size <= 0) throw new Error('WhatsApp media cache returned an empty file');
+        if (blob.size > MEDIA_MAX_BYTES) {
+          mediaAttempted[messageId] = true;
+          emit('onMediaError', { chatId: chatId, messageId: messageId, error: 'This attachment exceeds ClawLink’s 60 MB in-app limit.' });
+          return;
+        }
+        if (!mimetype || mimetype === 'application/octet-stream') mimetype = blob.type || mimetype;
+        var bytes = new Uint8Array(await blob.arrayBuffer());
+        var data = base64FromBytes(bytes);
+        if (!data) throw new Error('Could not encode media data');
+        emit('onMediaData', { chatId: chatId, messageId: messageId, mimetype: mimetype, filename: filename, data: data });
         mediaAttempted[messageId] = true;
         return;
+      } catch (error) {
+        lastError = error;
+        if (attempt < 2) await new Promise(function (resolve) { setTimeout(resolve, 700 * (attempt + 1)); });
       }
-      if (!mimetype || mimetype === 'application/octet-stream') mimetype = blob.type || mimetype;
-      var bytes = new Uint8Array(await blob.arrayBuffer());
-      var data = base64FromBytes(bytes);
-      if (!data) return;
-      emit('onMediaData', {
-        chatId: chatId,
-        messageId: messageId,
-        mimetype: mimetype,
-        filename: filename,
-        data: data
-      });
-      mediaAttempted[messageId] = true;
-    } catch (error) {
-      log('media download failed: ' + error);
-      mediaAttempted[messageId] = true;
     }
+    mediaAttempted[messageId] = true;
+    log('media download failed after retries: ' + lastError);
+    emit('onMediaError', { chatId: chatId, messageId: messageId, error: 'ClawLink could not cache this attachment after three attempts.' });
   }
 
   function pumpMedia() {
     while (mediaWorkers < 2 && mediaQueue.length) {
-      var msg = mediaQueue.shift();
-      var messageId = mediaIdOf(msg);
+      let msg = mediaQueue.shift();
+      let messageId = mediaIdOf(msg);
       if (!msg || !messageId || mediaAttempted[messageId]) {
         if (messageId) delete mediaPending[messageId];
         continue;
@@ -412,6 +590,33 @@
     }
     if (added) pumpMedia();
   }
+
+  window.__waDownloadMedia = function (chatId, messageId) {
+    try {
+      if (!chatId || !messageId || typeof window.require !== 'function') return false;
+      var collection = window.require('WAWebCollections').Msg;
+      var message = collection && typeof collection.get === 'function' ? collection.get(messageId) : null;
+      if (!message) {
+        var models = collection && (collection._models || (typeof collection.getModelsArray === 'function' ? collection.getModelsArray() : []));
+        for (var i = 0; i < (models || []).length; i++) {
+          var candidate = models[i];
+          if (candidate && serialized(candidate.id) === messageId && msgChatId(candidate) === chatId) {
+            message = candidate;
+            break;
+          }
+        }
+      }
+      if (!message || msgChatId(message) !== chatId || !MEDIA_TYPES[message.type] || !message.mediaObject) {
+        emit('onMediaError', { chatId: chatId, messageId: messageId, error: 'This attachment is not available in the current WhatsApp session.' });
+        return false;
+      }
+      downloadMediaForModel(message).catch(function () {});
+      return true;
+    } catch (error) {
+      emit('onMediaError', { chatId: chatId, messageId: messageId, error: 'ClawLink could not locate this attachment.' });
+      return false;
+    }
+  };
 
   var DUMMY_NAMES = { 'whatsapp contact': 1, 'whatsapp group': 1, 'unknown': 1, 'group participant': 1, 'group member': 1, 'unnamed group': 1 };
   function cleanDisplayName(value, chatId) {
@@ -510,6 +715,7 @@
 
   function model(msg) {
     var result = window.WWebJS.getMessageModel(msg);
+    if (msg && msg.id && typeof msg.id.fromMe === "boolean") result.fromMe = msg.id.fromMe;
     if (isEncodedImage(result && result.body)) {
       result.body = '';
       result.type = 'image';
@@ -638,10 +844,6 @@
   var avatarFetched = Object.create(null);
   var avatarPending = Object.create(null);
   async function fetchChatAvatars(chats) {
-    if (!window.WWebJS || typeof window.WWebJS.getProfilePicThumbToBase64 !== 'function') {
-      log('profile picture helper unavailable');
-      return;
-    }
     var loaded = 0;
     var candidates = (chats || []).filter(function (chat) {
       var id = chat && serialized(chat.id);
@@ -655,12 +857,22 @@
         var chatId = serialized(chat.id);
         avatarPending[chatId] = true;
         try {
-          var base64 = await window.WWebJS.getProfilePicThumbToBase64(chat.id);
-          if (base64 && /^[A-Za-z0-9+/=]+$/.test(base64)) {
-            var mime = base64.indexOf('/9j/') === 0 ? 'image/jpeg' : (base64.indexOf('iVBORw0KGgo') === 0 ? 'image/png' : 'image/webp');
+          // Try WhatsApp's profile-picture model first; the WebJS helper is
+          // not present in every WhatsApp Web build and may return empty for
+          // group/channel identifiers even when their picture is available.
+          var picture = await findProfilePictureUrl(chatId);
+          var data = picture ? await pictureDataUrl(picture) : '';
+          if (!data && window.WWebJS && typeof window.WWebJS.getProfilePicThumbToBase64 === 'function') {
+            var base64 = await window.WWebJS.getProfilePicThumbToBase64(chat.id);
+            if (base64 && /^[A-Za-z0-9+/=]+$/.test(base64) && base64.length > 80) {
+              var mime = base64.indexOf('/9j/') === 0 ? 'image/jpeg' : (base64.indexOf('iVBORw0KGgo') === 0 ? 'image/png' : 'image/webp');
+              data = 'data:' + mime + ';base64,' + base64;
+            }
+          }
+          if (data) {
             avatarFetched[chatId] = true;
             loaded++;
-            emit('onChatAvatar', { chatId: chatId, avatarData: 'data:' + mime + ';base64,' + base64 });
+            emit('onChatAvatar', { chatId: chatId, avatarData: data });
           }
         } catch (error) { log('profile picture lookup failed: ' + error); }
         finally { delete avatarPending[chatId]; }
@@ -854,7 +1066,8 @@
         }).filter(function (chat) { return chat && chat.id; });
         emit('onChats', { requestId: requestId, chats: compact });
         compact.slice(0, 120).forEach(function (chat) { subscribePresence(chat.id); });
-        fetchChatAvatars(allChatModels.slice(0, 300));
+        // Fetch across the full synced chat set; the helper already throttles requests in small batches.
+        fetchChatAvatars(allChatModels);
       } catch (error) {
         emit('onError', { requestId: requestId, operation: 'syncChats', error: String(error) });
       }
@@ -881,7 +1094,7 @@
           }).map(function (entry) { return entry.senderId; });
           enqueueSenderAvatars(participantIds, 40);
         }
-        queueMessageMedia(models, 24);
+        queueMessageMedia(models, 48);
       } catch (error) {
         emit('onError', { requestId: requestId, operation: 'messages', chatId: chatId, error: String(error) });
       }
@@ -901,10 +1114,17 @@
     };
 
     window.__clawLinkHealth = function () {
+      var socketState = '';
+      try {
+        var socket = window.require('WAWebSocketModel').Socket;
+        socketState = String(socket && socket.state || '');
+      } catch (e) {}
       return {
         version: VERSION,
         messagesHooked: msgHooked,
         stateHooked: stateHooked,
+        socketState: socketState,
+        lastActivityAt: Number(window.__clawLinkLastSocketEventAt || 0),
         ready: Boolean(window.WWebJS && window.WWebJS.sendMessage)
       };
     };
@@ -912,11 +1132,21 @@
 
   var stateHooked = false;
   function hookState() {
-    if (stateHooked) return;
     try {
       var socket = window.require('WAWebSocketModel').Socket;
       if (!socket || typeof socket.on !== 'function') return;
-      socket.on('change:state', function (_socket, state) { emit('onState', { state: state }); });
+      if (stateHooked && window.__clawLinkSocketRef === socket) return;
+      if (window.__clawLinkSocketRef && typeof window.__clawLinkSocketRef.off === 'function' && window.__clawLinkStateListener) {
+        try { window.__clawLinkSocketRef.off('change:state', window.__clawLinkStateListener); } catch (e) {}
+      }
+      var listener = function (_socket, state) {
+        window.__clawLinkLastSocketEventAt = Date.now();
+        emit('onState', { state: state });
+      };
+      window.__clawLinkSocketRef = socket;
+      window.__clawLinkStateListener = listener;
+      window.__clawLinkLastSocketEventAt = Date.now();
+      socket.on('change:state', listener);
       emit('onState', { state: socket.state });
       stateHooked = true;
     } catch (e) {}
@@ -943,6 +1173,7 @@
     if (!messages || typeof messages.on !== 'function') return;
     messages.on('add', function (msg) {
       try {
+        window.__clawLinkLastSocketEventAt = Date.now();
         if (!msg) return;
         attachAck(msg);
         if (!msg.isNewMsg) return;

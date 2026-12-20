@@ -30,7 +30,7 @@ data class ScheduledItem(
     val sendAt: Long,
 )
 
-class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", null, 7) {
+class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", null, 11) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE chats (
@@ -48,7 +48,9 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
                 pinned INTEGER NOT NULL DEFAULT 0,
                 muted INTEGER NOT NULL DEFAULT 0,
                 lead_status TEXT NOT NULL DEFAULT 'NONE',
-                avatar_data TEXT NOT NULL DEFAULT ''
+                avatar_data TEXT NOT NULL DEFAULT '',
+                custom_avatar_data TEXT NOT NULL DEFAULT '',
+                ai_context_enabled INTEGER NOT NULL DEFAULT 0
             )""",
         )
         db.execSQL(
@@ -69,7 +71,8 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
                 sender_id TEXT NOT NULL DEFAULT '',
                 media_path TEXT NOT NULL DEFAULT '',
                 media_mime TEXT NOT NULL DEFAULT '',
-                filename TEXT NOT NULL DEFAULT ''
+                filename TEXT NOT NULL DEFAULT '',
+                narration_pending INTEGER NOT NULL DEFAULT 0
             )""",
         )
         db.execSQL(
@@ -113,6 +116,12 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
                 body TEXT NOT NULL,
                 send_at INTEGER NOT NULL,
                 status TEXT NOT NULL DEFAULT 'pending',
+                created_at INTEGER NOT NULL DEFAULT 0
+            )""",
+        )
+        db.execSQL(
+            """CREATE TABLE ai_selected (
+                chat_id TEXT PRIMARY KEY NOT NULL,
                 created_at INTEGER NOT NULL DEFAULT 0
             )""",
         )
@@ -176,6 +185,9 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
             db.execSQL("UPDATE messages SET body = '', type = 'image', media_desc = 'Photo attachment' WHERE length(body) > 40 AND substr(body, 1, 4) = '/9j/'")
             db.execSQL("UPDATE chats SET last_message = 'Photo attachment' WHERE length(last_message) > 40 AND substr(last_message, 1, 4) = '/9j/'")
         }
+        if (oldVersion < 11) {
+            db.execSQL("ALTER TABLE chats ADD COLUMN custom_avatar_data TEXT NOT NULL DEFAULT ''")
+        }
         if (oldVersion < 6) {
             runCatching {
                 db.execSQL("ALTER TABLE messages ADD COLUMN sender_id TEXT NOT NULL DEFAULT ''")
@@ -187,6 +199,20 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
                 """CREATE TABLE IF NOT EXISTS contact_avatars (
                     id TEXT PRIMARY KEY NOT NULL,
                     avatar_data TEXT NOT NULL DEFAULT ''
+                )""",
+            )
+        }
+        if (oldVersion < 9) {
+            db.execSQL("ALTER TABLE messages ADD COLUMN narration_pending INTEGER NOT NULL DEFAULT 0")
+        }
+        if (oldVersion < 10) {
+            db.execSQL("ALTER TABLE chats ADD COLUMN ai_context_enabled INTEGER NOT NULL DEFAULT 0")
+        }
+        if (oldVersion < 8) {
+            db.execSQL(
+                """CREATE TABLE IF NOT EXISTS ai_selected (
+                    chat_id TEXT PRIMARY KEY NOT NULL,
+                    created_at INTEGER NOT NULL DEFAULT 0
                 )""",
             )
         }
@@ -221,16 +247,21 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
         unread: Int? = null,
     ) {
         val db = writableDatabase
-        val displayName = safeChatDisplayName(chatId, name)
-        val existingName = readableDatabase.query("chats", arrayOf("name"), "id = ?", arrayOf(chatId), null, null, null).use {
-            if (it.moveToFirst()) it.getString(0).orEmpty() else ""
+        val existing = readableDatabase.query(
+            "chats", arrayOf("name", "last_timestamp"), "id = ?", arrayOf(chatId), null, null, null,
+        ).use {
+            if (it.moveToFirst()) Pair(it.getString(0).orEmpty(), it.getLong(1)) else null
         }
-        val resolvedName = if (isGenericChatName(displayName) && !isGenericChatName(existingName)) existingName else displayName
+        val resolvedName = ChatNameResolver.resolve(chatId, name, existing?.first.orEmpty())
+        val currentTimestamp = existing?.second ?: 0L
         val values = ContentValues().apply {
             put("name", resolvedName)
             put("is_group", if (isGroup) 1 else 0)
-            if (lastMessage.isNotEmpty()) put("last_message", lastMessage.take(8_000))
-            if (timestamp > 0) put("last_timestamp", timestamp)
+            // A stale snapshot must not rewind the chat-list preview or ordering.
+            if (lastMessage.isNotEmpty() && ChatSummary.shouldReplacePreview(currentTimestamp, timestamp)) {
+                put("last_message", lastMessage.take(8_000))
+            }
+            if (timestamp > 0) put("last_timestamp", ChatSummary.latestTimestamp(currentTimestamp, timestamp))
             unread?.let { put("unread", it.coerceAtLeast(0)) }
             put("known", 1)
         }
@@ -335,6 +366,7 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
                 put("quoted_sender", quotedSender.take(300))
                 put("media_desc", mediaDesc.take(8_000))
                 put("sender_id", senderId.take(300))
+                put("narration_pending", if (incrementUnread && !fromMe) 1 else 0)
             }
             val inserted = db.insertWithOnConflict(
                 "messages", null, values, SQLiteDatabase.CONFLICT_IGNORE,
@@ -350,18 +382,26 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
             }
             if (inserted) {
                 val existing = readableDatabase.query(
-                    "chats", arrayOf("id"), "id = ?", arrayOf(chatId), null, null, null,
-                ).use { it.moveToFirst() }
+                    "chats", arrayOf("name", "last_timestamp"), "id = ?", arrayOf(chatId), null, null, null,
+                ).use {
+                    if (it.moveToFirst()) Pair(it.getString(0).orEmpty(), it.getLong(1)) else null
+                }
+                val currentTimestamp = existing?.second ?: 0L
                 val chatValues = ContentValues().apply {
-                    val friendlyName = safeChatDisplayName(chatId, chatName)
-                    if (!existing || (friendlyName != "WhatsApp contact" && friendlyName.isNotBlank())) put("name", friendlyName)
+                    val resolvedName = ChatNameResolver.resolve(chatId, chatName, existing?.first.orEmpty())
+                    if (resolvedName.isNotBlank()) put("name", resolvedName)
                     put("is_group", if (isGroup) 1 else 0)
-                    put("last_message", body.take(8_000).ifBlank { mediaLabel(type) })
-                    put("last_timestamp", timestamp)
+                    // Only a message at least as new as the current summary may
+                    // replace it. Older synced/history messages leave the chat
+                    // list preview and ordering untouched.
+                    if (ChatSummary.shouldReplacePreview(currentTimestamp, timestamp)) {
+                        put("last_message", body.take(8_000).ifBlank { mediaLabel(type) })
+                        put("last_timestamp", timestamp)
+                    }
                     put("known", 1)
                     if (!incrementUnread || fromMe) put("unread", 0)
                 }
-                if (existing) {
+                if (existing != null) {
                     if (incrementUnread && !fromMe) {
                         db.execSQL("UPDATE chats SET unread = unread + 1 WHERE id = ?", arrayOf(chatId))
                     }
@@ -409,6 +449,7 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
             values.put("labels", labels.joinToString(", ").take(400))
         }
         if (json.has("notes")) values.put("notes", json.optString("notes").take(4_000))
+        if (json.has("aiContextEnabled")) values.put("ai_context_enabled", if (json.optBoolean("aiContextEnabled")) 1 else 0)
         if (json.has("pinned")) values.put("pinned", if (json.optBoolean("pinned")) 1 else 0)
         if (json.has("muted")) values.put("muted", if (json.optBoolean("muted")) 1 else 0)
         if (json.has("leadStatus")) {
@@ -419,34 +460,96 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
     }
 
     @Synchronized
+    fun aiContactContext(chatId: String): String {
+        if (chatId.isBlank()) return ""
+        readableDatabase.query("chats", arrayOf("ai_context_enabled", "labels", "notes"), "id = ?", arrayOf(chatId), null, null, null).use { c ->
+            if (!c.moveToFirst()) return ""
+            return ContactProfileContext.build(c.getInt(0) == 1, c.getString(1), c.getString(2))
+        }
+    }
+
+    @Synchronized
     fun markRead(chatId: String) {
         writableDatabase.execSQL("UPDATE chats SET unread = 0 WHERE id = ?", arrayOf(chatId))
     }
 
-    private fun isGenericChatName(candidate: String): Boolean {
-        val value = candidate.trim()
-        return value.isBlank() || value.matches(Regex("^\\+?\\d{7,}$")) ||
-            value == "WhatsApp contact" || value == "WhatsApp group"
+    @Synchronized
+    fun pendingNarrationJson(chatId: String, limit: Int = 400): JSONArray {
+        val result = JSONArray()
+        if (chatId.isBlank()) return result
+        readableDatabase.rawQuery(
+            "SELECT id, body, sender, type, media_desc FROM messages WHERE chat_id = ? AND from_me = 0 AND narration_pending = 1 ORDER BY timestamp ASC LIMIT ?",
+            arrayOf(chatId, limit.coerceIn(1, 400).toString()),
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val type = cursor.getString(3).orEmpty()
+                val text = when (type) {
+                    "sticker" -> cursor.getString(4).orEmpty().ifBlank { "Sticker" }
+                    "image" -> cursor.getString(4).orEmpty().ifBlank { "Photo" }
+                    "video" -> cursor.getString(4).orEmpty().ifBlank { "Video" }
+                    "ptt" -> cursor.getString(4).orEmpty().ifBlank { "Voice message" }
+                    "audio" -> cursor.getString(4).orEmpty().ifBlank { "Audio" }
+                    else -> cursor.getString(1).orEmpty()
+                }
+                if (text.isNotBlank()) result.put(JSONObject()
+                    .put("id", cursor.getString(0))
+                    .put("chatId", chatId)
+                    .put("sender", cursor.getString(2).orEmpty())
+                    .put("text", text)
+                    .put("kind", if (type in setOf("sticker", "image", "video", "ptt", "audio")) "description" else "incoming"))
+            }
+        }
+        return result
     }
 
-    private fun safeChatDisplayName(chatId: String, candidate: String): String {
-        val value = candidate.trim()
-        val rawId = chatId.substringBefore('@')
-        if (value.isNotBlank() && value != rawId && !value.matches(Regex("^\\+?\\d{7,}$"))) return value
-        return when {
-            chatId.endsWith("@lid") -> "WhatsApp contact"
-            chatId.endsWith("@s.whatsapp.net") && rawId.matches(Regex("^\\d{7,15}$")) -> "+$rawId"
-            chatId.endsWith("@g.us") -> "WhatsApp group"
-            else -> "WhatsApp contact"
-        }
+    @Synchronized
+    fun markNarrationComplete(messageId: String, chatId: String): Boolean {
+        if (messageId.isBlank() || chatId.isBlank()) return false
+        val db = writableDatabase
+        val values = ContentValues().apply { put("narration_pending", 0) }
+        val changed = db.update("messages", values,
+            "id = ? AND chat_id = ? AND narration_pending = 1 AND from_me = 0",
+            arrayOf(messageId, chatId))
+        if (changed > 0) db.execSQL("UPDATE chats SET unread = CASE WHEN unread > 0 THEN unread - 1 ELSE 0 END WHERE id = ?", arrayOf(chatId))
+        return changed > 0
     }
 
     private fun ensureChat(chatId: String) {
         if (chatId.isBlank()) return
         writableDatabase.execSQL(
             "INSERT OR IGNORE INTO chats(id, name, is_group, known) VALUES(?, ?, ?, 1)",
-            arrayOf(chatId, safeChatDisplayName(chatId, ""), if (chatId.endsWith("@g.us")) 1 else 0),
+            arrayOf(chatId, ChatNameResolver.safeDisplayName(chatId, ""), if (chatId.endsWith("@g.us")) 1 else 0),
         )
+    }
+
+    /** Replace the native AI reply allowlist used by ReplyPolicy SELECTED scope. */
+    @Synchronized
+    fun setSelectedChats(chatIds: List<String>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("ai_selected", null, null)
+            val now = System.currentTimeMillis()
+            chatIds.forEach { id ->
+                val values = ContentValues().apply {
+                    put("chat_id", id)
+                    put("created_at", now)
+                }
+                db.insertWithOnConflict("ai_selected", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    @Synchronized
+    fun selectedChatIds(): Set<String> {
+        val result = linkedSetOf<String>()
+        readableDatabase.query("ai_selected", arrayOf("chat_id"), null, null, null, null, "created_at ASC, chat_id ASC").use { c ->
+            while (c.moveToNext()) c.getString(0)?.let(result::add)
+        }
+        return result
     }
 
     @Synchronized
@@ -456,6 +559,22 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
         if (chatId.isBlank() || chatId.length > 300 || dataUrl.length > 600_000 || !(safeImage || safeWhatsAppUrl)) return false
         ensureChat(chatId)
         val values = ContentValues().apply { put("avatar_data", dataUrl) }
+        return writableDatabase.update("chats", values, "id = ? AND custom_avatar_data = ''", arrayOf(chatId)) > 0
+    }
+
+    @Synchronized
+    fun setCustomChatAvatar(chatId: String, dataUrl: String): Boolean {
+        val safeImage = dataUrl.startsWith("data:image/jpeg;base64,") || dataUrl.startsWith("data:image/png;base64,") || dataUrl.startsWith("data:image/webp;base64,")
+        if (chatId.isBlank() || chatId.length > 300 || dataUrl.length > 600_000 || !safeImage) return false
+        ensureChat(chatId)
+        val values = ContentValues().apply { put("custom_avatar_data", dataUrl) }
+        return writableDatabase.update("chats", values, "id = ?", arrayOf(chatId)) > 0
+    }
+
+    @Synchronized
+    fun clearCustomChatAvatar(chatId: String): Boolean {
+        if (chatId.isBlank() || chatId.length > 300) return false
+        val values = ContentValues().apply { put("custom_avatar_data", "") }
         return writableDatabase.update("chats", values, "id = ?", arrayOf(chatId)) > 0
     }
 
@@ -466,14 +585,15 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
             "chats",
             arrayOf(
                 "id", "name", "is_group", "last_message", "last_timestamp", "unread", "ai_mode", "custom_prompt",
-                "labels", "notes", "pinned", "muted", "lead_status", "avatar_data",
+                "labels", "notes", "pinned", "muted", "lead_status", "avatar_data", "ai_context_enabled", "custom_avatar_data",
             ),
             null, null, null, null, "pinned DESC, last_timestamp DESC, name COLLATE NOCASE",
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 array.put(JSONObject().apply {
-                    put("id", cursor.getString(0))
-                    put("name", cursor.getString(1))
+                    val chatId = cursor.getString(0).orEmpty()
+                    put("id", chatId)
+                    put("name", ChatNameResolver.safeDisplayName(chatId, cursor.getString(1).orEmpty()))
                     put("isGroup", cursor.getInt(2) == 1)
                     put("lastMessage", cursor.getString(3))
                     put("timestamp", cursor.getLong(4))
@@ -485,7 +605,9 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
                     put("pinned", cursor.getInt(10) == 1)
                     put("muted", cursor.getInt(11) == 1)
                     put("leadStatus", cursor.getString(12).ifBlank { "NONE" })
-                    put("avatarData", cursor.getString(13).orEmpty())
+                    put("avatarData", cursor.getString(15).takeIf { !it.isNullOrBlank() } ?: cursor.getString(13).orEmpty())
+                    put("customAvatar", !cursor.getString(15).isNullOrBlank())
+                    put("aiContextEnabled", cursor.getInt(14) == 1)
                 })
             }
         }
@@ -508,7 +630,18 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
                 rows.add(JSONObject().apply {
                     put("id", cursor.getString(0))
                     put("body", cursor.getString(1))
-                    put("sender", cursor.getString(2))
+                    val rawSender = cursor.getString(2).orEmpty()
+                    val senderId = cursor.getString(12).orEmpty()
+                    val senderLooksLikeId = rawSender.contains('@') || rawSender.matches(Regex("^\\+?\\d{7,}$"))
+                    val senderLabel = if (senderLooksLikeId) {
+                        val safePhone = ChatNameResolver.safeDisplayName(senderId, "")
+                        when {
+                            safePhone.startsWith("+") -> safePhone
+                            chatId.endsWith("@g.us") -> "Group member"
+                            else -> "Unknown contact"
+                        }
+                    } else rawSender
+                    put("sender", senderLabel)
                     put("timestamp", cursor.getLong(3))
                     put("fromMe", cursor.getInt(4) == 1)
                     put("type", cursor.getString(5))
@@ -518,8 +651,7 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
                     put("quotedSender", cursor.getString(9))
                     put("reaction", cursor.getString(10))
                     put("mediaDesc", cursor.getString(11))
-                    val senderKey = cursor.getString(12).orEmpty()
-                    if (senderKey.isNotBlank()) put("senderId", senderKey)
+                    if (senderId.isNotBlank()) put("senderId", senderId)
                     if (mediaFile.isNotBlank()) {
                         put("mediaUrl", "https://appassets.androidplatform.net/media/" + mediaFile)
                         put("mediaMime", cursor.getString(14).orEmpty())
@@ -586,7 +718,7 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
         if (chatId.isBlank()) return ""
         return readableDatabase.query(
             "chats", arrayOf("name"), "id = ?", arrayOf(chatId), null, null, null,
-        ).use { if (it.moveToFirst()) it.getString(0).orEmpty() else "" }
+        ).use { if (it.moveToFirst()) ChatNameResolver.safeDisplayName(chatId, it.getString(0).orEmpty()) else ChatNameResolver.safeDisplayName(chatId, "") }
     }
 
     @Synchronized
@@ -669,7 +801,7 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
         if (chatId.isBlank()) return ""
         return readableDatabase.query(
             "chats", arrayOf("name"), "id = ?", arrayOf(chatId), null, null, null,
-        ).use { if (it.moveToFirst()) it.getString(0).orEmpty() else chatId.substringBefore('@') }
+        ).use { if (it.moveToFirst()) ChatNameResolver.safeDisplayName(chatId, it.getString(0).orEmpty()) else ChatNameResolver.safeDisplayName(chatId, "") }
     }
 
     @Synchronized

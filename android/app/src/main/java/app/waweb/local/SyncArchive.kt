@@ -19,6 +19,7 @@ class SyncArchive(private val app: ClawLinkApplication) {
     private val prefs = app.getSharedPreferences("clawlink_archive_queue", Context.MODE_PRIVATE)
     private val handler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
+    private val flushGate = Any()
     private val worker = Runnable { executor.execute { flush() }; schedule() }
     init { schedule() }
     fun reschedule() = schedule()
@@ -41,36 +42,66 @@ class SyncArchive(private val app: ClawLinkApplication) {
         put("queued", JSONArray(prefs.getString("queue", "[]") ?: "[]").length())
     }
 
-    @Synchronized fun flush() {
-        val s = app.settings.current(); val old = JSONArray(prefs.getString("queue", "[]") ?: "[]")
-        if (old.length() == 0) return
-        val remain = JSONArray()
-        for (i in 0 until old.length()) {
-            val item = old.optJSONObject(i) ?: continue
-            var localDone = item.optBoolean("localDone", false)
-            var obsDone = item.optBoolean("obsDone", false)
-            if (!localDone && s.localArchiveEnabled && s.localArchiveUri.isNotBlank()) localDone = writeLocal(Uri.parse(s.localArchiveUri), item)
-            if (!obsDone && s.obsidianEnabled && s.obsidianBaseUrl.isNotBlank() && ObsidianKeyStore(app).get().isNotBlank()) obsDone = writeObsidian(s, item)
+    /** Called off the main thread when the tree picker returns a folder. */
+    fun destinationChanged() {
+        executor.execute {
+            if (app.settings.current().localArchiveEnabled) app.store.archiveRows().forEach { enqueue(it) }
+            flush()
+        }
+    }
+
+    // Never hold the queue lock during DocumentsProvider or network I/O: enqueue() is
+    // called from the WebView bridge and message-ingest threads.
+    fun flush() {
+        synchronized(flushGate) {
+            val snapshot = synchronized(this) {
+                val arr = JSONArray(prefs.getString("queue", "[]") ?: "[]")
+                val copy = ArrayList<JSONObject>()
+                for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { copy.add(it) }
+                copy
+            }
+            if (snapshot.isEmpty()) return
+            val s = app.settings.current()
             val localNeeded = s.localArchiveEnabled && s.localArchiveUri.isNotBlank()
-            val obsNeeded = s.obsidianEnabled && s.obsidianBaseUrl.isNotBlank() && ObsidianKeyStore(app).get().isNotBlank()
-            if ((localNeeded && !localDone) || (obsNeeded && !obsDone) || (!localNeeded && !obsNeeded)) {
-                item.put("localDone", localDone); item.put("obsDone", obsDone); remain.put(item)
+            val obsKey = if (s.obsidianEnabled && s.obsidianBaseUrl.isNotBlank()) ObsidianKeyStore(app).get() else ""
+            val obsNeeded = obsKey.isNotBlank()
+            val processed = HashMap<String, JSONObject?>()
+            for (item in snapshot) {
+                val id = item.optString("id")
+                var localDone = item.optBoolean("localDone", false)
+                var obsDone = item.optBoolean("obsDone", false)
+                if (!localDone && localNeeded) localDone = writeLocal(Uri.parse(s.localArchiveUri), item)
+                if (!obsDone && obsNeeded && s.obsidianEnabled && s.obsidianBaseUrl.isNotBlank()) {
+                    obsDone = writeObsidian(s, obsKey, item)
+                }
+                if ((localNeeded && !localDone) || (obsNeeded && !obsDone) || (!localNeeded && !obsNeeded)) {
+                    item.put("localDone", localDone); item.put("obsDone", obsDone); processed[id] = item
+                } else {
+                    processed[id] = null
+                }
+            }
+            synchronized(this) {
+                val current = JSONArray(prefs.getString("queue", "[]") ?: "[]")
+                val remain = JSONArray()
+                for (i in 0 until current.length()) {
+                    val item = current.optJSONObject(i) ?: continue
+                    val id = item.optString("id")
+                    if (processed.containsKey(id)) {
+                        processed[id]?.let { remain.put(it) }
+                    } else {
+                        // Newly enqueued while this flush was running; keep for the next pass.
+                        remain.put(item)
+                    }
+                }
+                prefs.edit().putString("queue", remain.toString()).apply()
             }
         }
-        prefs.edit().putString("queue", remain.toString()).apply()
     }
 
     fun backfill() {
         executor.execute { app.store.archiveRows().forEach { enqueue(it) }; flush() }
     }
 
-    private fun safe(v: String) = v.replace(Regex("[^A-Za-z0-9 _.-]"), "_").trim().take(80).ifBlank { "Unknown" }
-    private fun relative(item: JSONObject, root: String): String {
-        val ts = item.optLong("timestamp", System.currentTimeMillis())
-        val date = Date(ts); val y = SimpleDateFormat("yyyy", Locale.US).format(date); val m = SimpleDateFormat("MM", Locale.US).format(date); val d = SimpleDateFormat("dd", Locale.US).format(date)
-        val category = when (item.optString("kind")) { "channel" -> "Channels"; "group" -> "Groups"; else -> "Personal Chats" }
-        return listOf(root.trim('/'), category, y, m, d, safe(item.optString("chatName")) + ".md").filter { it.isNotBlank() }.joinToString("/")
-    }
     private fun line(item: JSONObject): String {
         val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(item.optLong("timestamp")))
         val direction = if (item.optBoolean("fromMe")) "OUT" else "IN"
@@ -82,7 +113,12 @@ class SyncArchive(private val app: ClawLinkApplication) {
         return try {
         val resolver = app.contentResolver; val root = DocumentsContract.getTreeDocumentId(tree)
         var parent = DocumentsContract.buildDocumentUriUsingTree(tree, root)
-        val parts = relative(item, "ClawVault").split('/')
+        val parts = ArchiveFormat.relativePath(
+            item.optString("kind"),
+            item.optString("chatName"),
+            item.optLong("timestamp", System.currentTimeMillis()),
+            "ClawVault",
+        ).split('/')
         for (folder in parts.dropLast(1)) {
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(parent))
             var found: Uri? = null
@@ -99,20 +135,29 @@ class SyncArchive(private val app: ClawLinkApplication) {
         } catch (_: Exception) { false }
     }
 
-    private fun writeObsidian(s: AppSettings, item: JSONObject): Boolean {
+    private fun writeObsidian(s: AppSettings, authKey: String, item: JSONObject): Boolean {
         return try {
-        val path = relative(item, s.obsidianVaultPath).replace(" ", "%20")
-        val url = s.obsidianBaseUrl.trimEnd('/') + "/vault/" + path.split('/').joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+        val url = ArchiveFormat.obsidianUrl(
+            s.obsidianBaseUrl,
+            s.obsidianVaultPath,
+            item.optString("kind"),
+            item.optString("chatName"),
+            item.optLong("timestamp", System.currentTimeMillis()),
+        )
         val conn = URL(url).openConnection() as HttpURLConnection
-        val auth = "Bearer " + ObsidianKeyStore(app).get()
+        val auth = "Bearer " + authKey
         conn.connectTimeout = 5000; conn.readTimeout = 7000; conn.requestMethod = "GET"; conn.setRequestProperty("Authorization", auth)
-        val existing = if (conn.responseCode in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else ""
+        val code = conn.responseCode
+        val existing = if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else {
+            if (code != 404) conn.errorStream?.close()
+            ""
+        }
         conn.disconnect()
         if (existing.contains("<!-- clawlink:${item.optString("id")} -->")) return true
         val put = URL(url).openConnection() as HttpURLConnection
         put.connectTimeout = 5000; put.readTimeout = 7000; put.requestMethod = "PUT"; put.setRequestProperty("Authorization", auth); put.setRequestProperty("Content-Type", "text/markdown; charset=utf-8"); put.doOutput = true
         put.outputStream.use { it.write((existing + line(item)).toByteArray(Charsets.UTF_8)) }
-        val code = put.responseCode; put.disconnect(); code in 200..299
+        val putCode = put.responseCode; if (putCode !in 200..299) put.errorStream?.close(); put.disconnect(); putCode in 200..299
         } catch (_: Exception) { false }
     }
 

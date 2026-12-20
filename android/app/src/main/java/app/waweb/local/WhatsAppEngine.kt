@@ -15,6 +15,7 @@ import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -36,6 +37,7 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
     private val ingest = Executors.newSingleThreadExecutor()
     private val replies = Executors.newFixedThreadPool(4)
     private val aiTasks = Executors.newFixedThreadPool(2)
+    private val sessionIo = Executors.newSingleThreadExecutor()
     private val pending = ConcurrentHashMap<String, PendingSend>()
     private val chatLocks = ConcurrentHashMap<String, Any>()
     private val lastAwayAt = ConcurrentHashMap<String, Long>()
@@ -45,17 +47,40 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
     private var hostActivity: Activity? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val generation = SessionRetentionPolicy.GenerationGuard()
     private var reconnectAttempts = 0
     private var lastSyncAt = 0L
     private var lastChatRequestAt = 0L
     private var schedulerStarted = false
+    private var phonePairingRetry: Runnable? = null
+    private var lastObservedHealthEventAt = 0L
+    private var staleHealthStrikes = 0
+    private val initialMetadata = SessionRetentionPolicy.SessionMetadata.parseWithFallback(
+        primaryRaw = prefs.getString("sessionMeta", null),
+        backupRaw = prefs.getString("sessionMetaBackup", null),
+        fallbackHasSession = prefs.getBoolean("hasSession", prefs.getLong("lastConnectedAt", 0L) > 0L),
+        fallbackLastConnectedAt = prefs.getLong("lastConnectedAt", 0L),
+    )
 
     @Volatile private var ready = false
+    @Volatile private var loadInFlight = false
+    @Volatile private var conflictHalted = initialMetadata.conflictHalted
+    @Volatile private var unpairedSinceMs = 0L
     @Volatile private var networkAvailable = true
     @Volatile private var liveRequested = false
-    @Volatile private var hasStoredSession = prefs.getBoolean("hasSession", prefs.getLong("lastConnectedAt", 0L) > 0L)
-    @Volatile private var connection = if (hasStoredSession) "STARTING" else "NOT_LINKED"
-    @Volatile private var detail = if (hasStoredSession) "Preparing secure WhatsApp session" else "No WhatsApp account linked yet"
+    @Volatile private var whatsAppPageLoaded = false
+    @Volatile private var hasStoredSession = initialMetadata.hasSession
+    @Volatile private var lastConnectedAtMs = initialMetadata.lastConnectedAt
+    @Volatile private var connection = when {
+        conflictHalted -> "ERROR"
+        hasStoredSession -> "STARTING"
+        else -> "NOT_LINKED"
+    }
+    @Volatile private var detail = when {
+        conflictHalted -> "WhatsApp opened elsewhere. Auto-reconnect paused; tap Reconnect to resume here."
+        hasStoredSession -> "Preparing secure WhatsApp session"
+        else -> "No WhatsApp account linked yet"
+    }
 
     private data class PendingSend(
         val chatId: String,
@@ -120,9 +145,24 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
                 return !isWhatsAppUrl(request?.url?.toString())
             }
 
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (view !== web) return
+                if (isWhatsAppUrl(url)) {
+                    whatsAppPageLoaded = false
+                    ready = false
+                    Log.i(TAG, "WhatsApp Web navigation started (gen=${generation.current()})")
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                if (isWhatsAppUrl(url)) injectAdapter()
+                if (view !== web) return
+                if (isWhatsAppUrl(url)) {
+                    whatsAppPageLoaded = true
+                    loadInFlight = false
+                    injectAdapter()
+                }
             }
 
             override fun onReceivedError(
@@ -130,10 +170,62 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
                 request: WebResourceRequest?,
                 error: WebResourceError?,
             ) {
+                if (view !== web) return
                 if (request?.isForMainFrame == true) {
-                    updateState("OFFLINE", "WhatsApp page failed to load; reconnecting")
-                    scheduleReconnect()
+                    whatsAppPageLoaded = false
+                    loadInFlight = false
+                    main.removeCallbacks(readyWatchdogTask)
+                    val description = error?.description?.toString()?.take(120).orEmpty()
+                    Log.w(TAG, "WhatsApp main-frame load failed: $description")
+                    if (!conflictHalted) {
+                        updateState("OFFLINE", "WhatsApp page failed to load; checking your connection")
+                        scheduleReconnect()
+                    }
                 }
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: android.webkit.WebResourceResponse?,
+            ) {
+                if (view !== web) return
+                if (request?.isForMainFrame == true) {
+                    val status = errorResponse?.statusCode ?: 0
+                    Log.w(TAG, "WhatsApp main-frame HTTP error: $status")
+                    if (status >= 500) {
+                        whatsAppPageLoaded = false
+                        loadInFlight = false
+                        main.removeCallbacks(readyWatchdogTask)
+                        if (!conflictHalted) {
+                            updateState("OFFLINE", "WhatsApp is temporarily unavailable (HTTP $status)")
+                            scheduleReconnect()
+                        }
+                    }
+                }
+            }
+
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                Log.w(TAG, "WhatsApp WebView renderer exited (didCrash=${detail?.didCrash()}); recreating without clearing session")
+                generation.next()
+                main.removeCallbacks(readyWatchdogTask)
+                ready = false
+                whatsAppPageLoaded = false
+                loadInFlight = false
+                if (view === web) {
+                    runCatching { (view?.parent as? ViewGroup)?.removeView(view) }
+                    runCatching { view?.removeJavascriptInterface("AndroidWA") }
+                    runCatching { view?.destroy() }
+                    web = null
+                }
+                if (hasStoredSession && !conflictHalted) {
+                    updateState("CONNECTING", "Recovering WhatsApp session")
+                    main.post {
+                        start()
+                        scheduleReconnect()
+                    }
+                }
+                return true
             }
         }
         view.webChromeClient = object : WebChromeClient() {
@@ -168,7 +260,7 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
         }
     }
 
-    /** Explicit user action: open the live WhatsApp Web client for pairing or manual use. */
+    /** Start the hidden WhatsApp session runtime for in-app pairing and synchronisation. */
     fun requestLive() {
         main.post {
             start()
@@ -176,7 +268,7 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
                 if (!networkAvailable) {
                     updateState("OFFLINE", "Waiting for a network connection")
                 } else {
-                    beginLoad(if (hasStoredSession) "Restoring your WhatsApp session" else "Opening WhatsApp Web")
+                    beginLoad(if (hasStoredSession) "Restoring your WhatsApp session" else "Preparing in-app pairing")
                 }
             } else {
                 web?.onResume()
@@ -184,9 +276,76 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
         }
     }
 
+    fun cancelPhonePairing() {
+        main.post {
+            phonePairingRetry?.let { main.removeCallbacks(it) }
+            phonePairingRetry = null
+            evaluate("window.__clawLinkCancelPhonePairing && window.__clawLinkCancelPhonePairing()")
+        }
+    }
+
+    fun requestPhonePairing(phoneNumber: String) {
+        main.post {
+            phonePairingRetry?.let { main.removeCallbacks(it) }
+            phonePairingRetry = null
+            conflictHalted = false
+            requestLive()
+            val encoded = org.json.JSONObject.quote(phoneNumber)
+            // Retry while the hidden WebView loads; the adapter installs the
+            // real WhatsApp DOM automation function once the page is ready.
+            var attempts = 0
+            val task = object : Runnable {
+                override fun run() {
+                    if (phonePairingRetry !== this) return
+                    val view = web
+                    if (view != null && whatsAppPageLoaded) {
+                        view.evaluateJavascript("typeof window.__clawLinkRequestPhonePairing === 'function'") { result ->
+                            if (phonePairingRetry !== this) return@evaluateJavascript
+                            if (result == "true") {
+                                phonePairingRetry = null
+                                evaluate("window.__clawLinkRequestPhonePairing($encoded)")
+                            } else if (++attempts < 90) {
+                                main.postDelayed(this, 1000)
+                            } else {
+                                phonePairingRetry = null
+                                AppEvents.emit("phone_pairing", JSONObject()
+                                    .put("status", "ERROR")
+                                    .put("detail", "WhatsApp loaded, but its in-app pairing controls did not initialize. Reload WhatsApp and try again, or use QR pairing."))
+                            }
+                        }
+                    } else if (++attempts < 90) {
+                        main.postDelayed(this, 1000)
+                    } else {
+                        phonePairingRetry = null
+                        AppEvents.emit("phone_pairing", JSONObject()
+                            .put("status", "ERROR")
+                            .put("detail", "WhatsApp Web did not finish loading. Check your internet connection and try again, or use QR pairing."))
+                    }
+                }
+            }
+            phonePairingRetry = task
+            main.postDelayed(task, 800)
+        }
+    }
+
+    private val readyWatchdogTask = Runnable {
+        if (!ready && liveRequested && networkAvailable && !conflictHalted) {
+            Log.w(TAG, "WhatsApp Web did not report ready within timeout; scheduling reconnect")
+            loadInFlight = false
+            updateState("OFFLINE", "WhatsApp took too long to respond; retrying")
+            scheduleReconnect()
+        }
+    }
+
     private fun beginLoad(stateDetail: String) {
         val view = web ?: return
+        if (loadInFlight || conflictHalted) return
         liveRequested = true
+        loadInFlight = true
+        generation.next()
+        staleHealthStrikes = 0
+        main.removeCallbacks(readyWatchdogTask)
+        main.postDelayed(readyWatchdogTask, READY_TIMEOUT_MS)
         updateState("CONNECTING", stateDetail)
         view.loadUrl(WHATSAPP_URL)
         scheduleKeepAlive()
@@ -265,9 +424,10 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
             override fun onAvailable(network: Network) {
                 networkAvailable = true
                 reconnectAttempts = 0
+                if (conflictHalted) return
                 if (!liveRequested && !hasStoredSession) return
                 updateState("CONNECTING", "Network restored; reconnecting WhatsApp")
-                main.post { reconnect() }
+                main.post { reconnect(userInitiated = false) }
             }
 
             override fun onLost(network: Network) {
@@ -279,18 +439,23 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
         runCatching { manager.registerDefaultNetworkCallback(callback) }
     }
 
-    private fun scheduleReconnect() {
-        if (!networkAvailable) return
+    private fun scheduleReconnect(overrideDelayMs: Long? = null) {
+        if (!networkAvailable || conflictHalted) return
         main.removeCallbacks(reconnectTask)
-        val delay = (5_000L * (1L shl reconnectAttempts.coerceAtMost(5))).coerceAtMost(120_000L)
-        reconnectAttempts = (reconnectAttempts + 1).coerceAtMost(6)
+        val delay = overrideDelayMs ?: SessionRetentionPolicy.computeBackoffMs(attempt = reconnectAttempts)
+        reconnectAttempts = (reconnectAttempts + 1).coerceAtMost(Int.MAX_VALUE - 1)
         main.postDelayed(reconnectTask, delay)
     }
 
-    private val reconnectTask = Runnable { reconnect() }
+    private val reconnectTask = Runnable { reconnect(userInitiated = false) }
 
-    fun reconnect() {
+    fun reconnect(userInitiated: Boolean = true) {
         main.post {
+            if (userInitiated && conflictHalted) {
+                conflictHalted = false
+                persistSessionMetadata(hasStoredSession, lastConnectedAtMs, conflict = false)
+            }
+            if (conflictHalted) return@post
             if (!networkAvailable) {
                 updateState(if (hasStoredSession) "OFFLINE" else "NOT_LINKED", "Waiting for a network connection")
                 return@post
@@ -305,12 +470,12 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
                 return@post
             }
             web?.onResume()
-            updateState("CONNECTING", if (hasStoredSession) "Restoring your WhatsApp session" else "Reconnecting to WhatsApp Web")
+            updateState("CONNECTING", if (hasStoredSession) "Restoring your WhatsApp session" else "Reconnecting in the background")
             if (ready) {
                 evaluate("window.__clawLinkHealth && window.__clawLinkHealth()")
                 requestChats()
             } else {
-                web?.loadUrl(WHATSAPP_URL)
+                beginLoad(if (hasStoredSession) "Restoring your WhatsApp session" else "Connecting in the background")
             }
         }
     }
@@ -323,24 +488,93 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
     private val keepAliveTask = object : Runnable {
         override fun run() {
             val view = web
-            if (view != null && liveRequested && networkAvailable) {
+            if (view != null && liveRequested && networkAvailable && !conflictHalted) {
                 view.onResume()
+                val probeGen = generation.current()
                 if (ready) {
                     view.evaluateJavascript("window.__clawLinkHealth ? JSON.stringify(window.__clawLinkHealth()) : null") { health ->
+                        if (!generation.isCurrent(probeGen) || conflictHalted) return@evaluateJavascript
                         if (health == null || health == "null") {
                             ready = false
                             injectAdapter()
-                        } else if (System.currentTimeMillis() - lastSyncAt > 60_000) {
-                            requestChats()
+                            return@evaluateJavascript
+                        }
+                        val parsed = runCatching {
+                            val unquoted = if (health.startsWith("\"")) JSONObject("{\"v\":$health}").optString("v") else health
+                            JSONObject(unquoted)
+                        }.getOrNull()
+                        val socketState = parsed?.optString("socketState").orEmpty().uppercase()
+                        val lastActivity = parsed?.optLong("lastActivityAt", 0L) ?: 0L
+                        val adapterReady = parsed?.optBoolean("ready", false) ?: false
+                        if (!adapterReady) {
+                            ready = false
+                            injectAdapter()
+                        } else if (socketState.contains("CONFLICT")) {
+                            applySocketState(socketState)
+                        } else if (connection == "CONNECTED" && socketState.isNotBlank() && socketState != "CONNECTED" && socketState != "OPEN") {
+                            applySocketState(socketState)
+                        } else if (connection == "CONNECTED" && lastActivity > 0L && lastActivity == lastObservedHealthEventAt) {
+                            staleHealthStrikes += 1
+                            if (staleHealthStrikes >= MAX_STALE_HEALTH_STRIKES) {
+                                staleHealthStrikes = 0
+                                ready = false
+                                loadInFlight = false
+                                Log.w(TAG, "Stale socket health detected; soft-reloading WhatsApp Web")
+                                beginLoad("Refreshing stalled WhatsApp connection")
+                            }
+                        } else {
+                            staleHealthStrikes = 0
+                            if (lastActivity > 0L) lastObservedHealthEventAt = lastActivity
+                            if (System.currentTimeMillis() - lastSyncAt > 60_000) {
+                                requestChats()
+                            }
                         }
                     }
-                } else {
+                } else if (!loadInFlight) {
                     injectAdapter()
                 }
                 CookieManager.getInstance().flush()
             }
             scheduleKeepAlive()
         }
+    }
+
+    /** Serializes session metadata atomically with primary + backup keys without race conditions. */
+    private fun persistSessionMetadata(hasSession: Boolean, lastConnected: Long, conflict: Boolean, sync: Boolean = false) {
+        val snapshot = SessionRetentionPolicy.SessionMetadata(
+            hasSession = hasSession,
+            lastConnectedAt = lastConnected,
+            conflictHalted = conflict,
+        ).toJsonString()
+        val task = Runnable {
+            runCatching {
+                val previous = prefs.getString("sessionMeta", null)
+                val editor = prefs.edit()
+                    .putBoolean("hasSession", hasSession)
+                    .putLong("lastConnectedAt", lastConnected)
+                    .putString("sessionMeta", snapshot)
+                if (!previous.isNullOrBlank()) {
+                    editor.putString("sessionMetaBackup", previous)
+                } else {
+                    editor.putString("sessionMetaBackup", snapshot)
+                }
+                editor.commit()
+            }.onFailure { Log.w(TAG, "Failed to persist session metadata: ${it.javaClass.simpleName}") }
+        }
+        if (sync) {
+            runCatching { sessionIo.submit(task).get(2_000L, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                .onFailure { task.run() }
+        } else {
+            sessionIo.execute(task)
+        }
+    }
+
+    /** Flushes pending session metadata and WebView cookies on service stop/trim without wiping auth state. */
+    fun flushSession() {
+        main.removeCallbacks(reconnectTask)
+        main.removeCallbacks(readyWatchdogTask)
+        persistSessionMetadata(hasStoredSession, lastConnectedAtMs, conflictHalted, sync = true)
+        runCatching { CookieManager.getInstance().flush() }
     }
 
     private fun scheduleScheduler() {
@@ -448,7 +682,7 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
     }
 
     fun sendMedia(chatId: String, data: String, mime: String, filename: String, caption: String, asVoice: Boolean, asSticker: Boolean = false): String? {
-        if (!ready || chatId.isBlank() || data.isBlank() || data.length > 22_000_000) {
+        if (!ready || chatId.isBlank() || data.isBlank() || data.length > 23_000_000) {
             AppEvents.emit("sendError", JSONObject().put("chatId", chatId).put("error", "WhatsApp is not ready, or the selected file is too large."))
             return null
         }
@@ -468,6 +702,13 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
             "${JSONObject.quote(filename)}, ${JSONObject.quote(caption)}, $asVoice, $asSticker, ${JSONObject.quote(requestId)})"
         evaluate(script)
         return requestId
+    }
+
+    fun downloadMedia(chatId: String, messageId: String): Boolean {
+        if (!ready || chatId.isBlank() || messageId.isBlank() || chatId.length > 300 || messageId.length > 400) return false
+        evaluate("(function(){return !!(window.__waDownloadMedia && window.__waDownloadMedia(" +
+            "${JSONObject.quote(chatId)}, ${JSONObject.quote(messageId)}));})()")
+        return true
     }
 
     fun setTyping(chatId: String, typing: Boolean) {
@@ -507,6 +748,7 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
             directScope = settings.directScope,
             groupScope = settings.groupScope,
             quietHours = settings.quietHours && QuietHours.isActive(settings.quietStart, settings.quietEnd),
+            selectedChatIds = app.store.selectedChatIds(),
         )
         return ReplyPolicy.decide(
             config,
@@ -514,6 +756,8 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
             knownChat,
             mentioned,
             app.store.chatMode(chatId),
+            isChannel = chatId.endsWith("@newsletter"),
+            chatId = chatId,
         )
     }
 
@@ -523,7 +767,7 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
             ?.ifEmpty { null } ?: raw.optString("id").ifEmpty { return null }
         val chatId = idObject?.optString("remote")?.ifEmpty { null }
             ?: raw.optString("chatId").ifEmpty { return null }
-        val fromMe = idObject?.optBoolean("fromMe") ?: raw.optBoolean("fromMe")
+        val fromMe = if (idObject?.has("fromMe") == true) idObject.optBoolean("fromMe") else raw.optBoolean("fromMe")
         val seconds = raw.optLong("timestamp", raw.optLong("t"))
         val timestamp = when {
             seconds <= 0 -> System.currentTimeMillis()
@@ -541,12 +785,12 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
             groupMessage && senderId.endsWith("@c.us") -> "+" + senderId.substringBefore('@')
             groupMessage && senderId.endsWith("@s.whatsapp.net") -> "+" + senderId.substringBefore('@')
             groupMessage && senderId.isNotBlank() -> "Group participant"
-            else -> raw.optString("from").ifBlank { raw.optString("author") }
+            else -> if (groupMessage) "Group member" else "Unknown contact"
         }
         return IncomingMessage(
             id = id,
             chatId = chatId,
-            chatName = raw.optString("chatName").ifBlank { chatId.substringBefore('@') },
+            chatName = ChatNameResolver.safeDisplayName(chatId, raw.optString("chatName")),
             body = raw.optString("body").take(64_000),
             sender = senderLabel,
             senderId = senderId,
@@ -725,13 +969,35 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
         }
         if (!inserted) return
         app.archive.enqueue(JSONObject().apply {
-            put("id", message.id); put("chatId", message.chatId); put("chatName", message.chatName)
-            put("body", message.body); put("sender", message.sender.ifBlank { if (message.fromMe) "Me" else message.chatName })
+            put("id", message.id); put("chatId", message.chatId); put("chatName", archiveChatName(message.chatId, message.chatName))
+            put("body", message.body); put("sender", message.sender.ifBlank { if (message.fromMe) "Me" else archiveChatName(message.chatId, message.chatName) })
             put("timestamp", message.timestamp); put("fromMe", message.fromMe); put("type", message.type)
             put("kind", when { message.type.contains("channel", true) || message.chatId.endsWith("@newsletter") -> "channel"; message.isGroup -> "group"; else -> "personal" })
         })
         AppEvents.emit("message", JSONObject().put("chatId", message.chatId).put("message", raw))
         val isFresh = message.timestamp <= 0L || message.timestamp >= (startedAtSec - 30) * 1000
+        if (!message.fromMe && message.type != "revoked" && isFresh) {
+            val attentionText = message.body.ifBlank { raw.optString("mediaDesc") }
+            if (attentionText.isNotBlank()) app.attention.inspect(message.id, message.chatId, message.chatName.ifBlank { message.sender }, attentionText, message.isGroup)
+            val spoken = when {
+                message.type == "sticker" -> raw.optString("mediaDesc").ifBlank { "Sticker received" }
+                message.type in MEDIA_TYPES -> raw.optString("mediaDesc").ifBlank {
+                    when (message.type) {
+                        "image" -> "Photo attachment received"
+                        "video" -> "Video attachment received"
+                        "ptt" -> "Voice message received"
+                        "audio" -> "Audio attachment received"
+                        else -> "Media attachment received"
+                    }
+                }
+                else -> message.body
+            }
+            if (spoken.isNotBlank()) NarrationService.enqueueIncoming(app, JSONObject()
+                .put("sender", message.sender.ifBlank { message.chatName })
+                .put("text", spoken)
+                .put("kind", if (message.type in MEDIA_TYPES || message.type == "sticker") "description" else "incoming")
+                .put("id", message.id).put("chatId", message.chatId))
+        }
         if (!message.fromMe && isFresh) app.sounds.incoming()
         if (message.fromMe || message.type == "revoked") return
         val mediaType = message.type in MEDIA_TYPES
@@ -821,7 +1087,12 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
             if (context.isEmpty() || context.last().role == "assistant") {
                 context.add(LlmMessage("user", effectiveText))
             }
-            when (val result = Llm.complete(current, app.settings.apiKey(), context, buildSystemPrompt(current))) {
+            val profileReference = app.store.aiContactContext(message.chatId)
+            val systemPrompt = buildString {
+                append(buildSystemPrompt(current))
+                if (profileReference.isNotBlank()) append("\n\n").append(profileReference)
+            }
+            when (val result = Llm.complete(current, app.settings.apiKey(), context, systemPrompt)) {
                 is LlmResult.Success -> {
                     if (current.showTyping) {
                         val remaining = typingDelay - (System.currentTimeMillis() - started)
@@ -864,12 +1135,17 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
                 return@execute
             }
             val transcript = transcript(history)
+            val profileReference = if (kind == "followup" || kind == "reply") app.store.aiContactContext(chatId) else ""
+            val replySystemPrompt = buildString {
+                append(buildSystemPrompt(settings))
+                if (profileReference.isNotBlank()) append("\n\n").append(profileReference)
+            }
             val result = when (kind) {
                 "summary" -> Llm.complete(
                     settings,
                     app.settings.apiKey(),
                     listOf(LlmMessage("user", transcript)),
-                    "Summarize this WhatsApp conversation for the account owner. Highlight decisions, open questions, dates and action items. Be concise and factual. Plain text bullets with dashes are fine.",
+                    "Create a concise, evidence-based contact intelligence review for the account owner. Use these exact plain-text section headings: Conversation summary; Topics discussed; Explicit preferences; Decisions and commitments; Open questions and next steps. Under Topics discussed, list only recurring or materially important subjects. Under Explicit preferences, include only preferences the contact directly stated; quote or closely paraphrase the supporting statement when practical, and write 'None clearly stated' when there are none. Never turn guesses, one-off requests, jokes, or the account owner's preferences into contact preferences. Do not infer sensitive personal traits or include sensitive personal information. Distinguish confirmed commitments from possibilities and preserve dates/times as stated. Be concise, neutral and factual. Do not invent names, facts, dates or intentions. Return plain text only.",
                 )
                 "translate" -> Llm.complete(
                     settings,
@@ -881,13 +1157,13 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
                     settings,
                     app.settings.apiKey(),
                     listOf(LlmMessage("user", "Conversation so far:\n$transcript\n\nWrite one short, friendly follow-up message the owner can send next. Return only the message.")),
-                    buildSystemPrompt(settings),
+                    replySystemPrompt,
                 )
                 else -> Llm.complete(
                     settings,
                     app.settings.apiKey(),
                     listOf(LlmMessage("user", "Conversation so far:\n$transcript\n\nWrite the next reply the owner should send to the latest message. Return only the message text.")),
-                    buildSystemPrompt(settings),
+                    replySystemPrompt,
                 )
             }
             val finalResult = if (app.settings.current().aiEnabled) result else LlmResult.Failure("AI was paused before the task completed.", false)
@@ -914,55 +1190,189 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
         }
     }
 
+    private fun archiveChatName(chatId: String, fallback: String = ""): String =
+        app.store.chatNameForArchive(chatId).ifBlank { ChatNameResolver.safeDisplayName(chatId, fallback) }
+
     fun askAssistant(text: String, chatId: String, requestId: String, attachmentsJson: String) {
         if (!app.settings.current().aiEnabled) { AppEvents.emit("aiResult", JSONObject().put("requestId", requestId).put("chatId", "").put("kind", "assistant").put("error", "AI is paused globally.")); return }
         val clean = text.trim().take(32_000)
-        val attachments = runCatching { JSONArray(attachmentsJson.ifBlank { "[]" }) }.getOrDefault(JSONArray())
+        val attachments = AssistantAttachments.parse(attachmentsJson)
         aiTasks.execute {
             val settings = app.settings.current()
             if (!settings.aiEnabled) { AppEvents.emit("aiResult", JSONObject().put("requestId", requestId).put("chatId", "").put("kind", "assistant").put("error", "AI is paused globally.")); return@execute }
             val notes = mutableListOf<String>()
             val images = mutableListOf<String>()
+            val audioParts = mutableListOf<Pair<AssistantAttachments.Item, String>>()
+            val unsupported = mutableListOf<String>()
+            val warnings = mutableListOf<String>()
             var prompt = clean
-            for (i in 0 until attachments.length()) {
-                val item = attachments.optJSONObject(i) ?: continue
-                val mime = item.optString("mime").lowercase()
-                val data = item.optString("data")
-                if (data.isBlank()) continue
-                if (mime.startsWith("image/")) {
-                    val dataUrl = if (data.startsWith("data:")) data else "data:$mime;base64,$data"
-                    if (dataUrl.length <= Llm.MAX_IMAGE_DATA_URL) images.add(dataUrl)
-                    notes.add("Image attached")
-                } else if (mime.startsWith("text/") || mime in setOf("application/json", "application/xml")) {
-                    val encoded = if (data.startsWith("data:")) data.substringAfter(',', "") else data
-                    val content = runCatching { String(Base64.decode(encoded, Base64.DEFAULT), Charsets.UTF_8) }.getOrDefault("").take(120_000)
-                    if (content.isNotBlank()) {
-                        notes.add("File: ${item.optString("name", "text file")}")
-                        prompt += "\\n\\nAttached file ${item.optString("name", "text file")}:\\n$content"
+            var oversizedImage = false
+            var readableAttachmentCount = 0
+            var hasExtractedText = false
+            var imagePayloadChars = 0
+            val maxImages = 12
+            for (item in attachments) {
+                val kind = AssistantAttachments.classify(item.mime, item.name)
+                when (kind) {
+                    AssistantAttachments.Kind.IMAGE -> {
+                        val mime = AssistantAttachments.inferMime(item.mime, item.name, kind)
+                        val dataUrl = if (item.data.startsWith("data:")) item.data else "data:" + mime + ";base64," + item.data
+                        notes.add("Image: " + item.name)
+                        val needsConversion = dataUrl.length > Llm.MAX_IMAGE_DATA_URL ||
+                            mime in setOf("image/heic", "image/bmp", "image/tiff", "image/gif")
+                        val imagePayload = if (needsConversion) {
+                            val encoded = if (item.data.startsWith("data:")) item.data.substringAfter(',', "") else item.data
+                            val bytes = runCatching { Base64.decode(encoded, Base64.DEFAULT) }.getOrDefault(ByteArray(0))
+                            if (bytes.isNotEmpty()) AssistantAttachmentRenderer.normalizeImage(bytes) else null
+                        } else dataUrl
+                        if (imagePayload == null) {
+                            unsupported.add(item.name + " (image format could not be converted)")
+                        } else if (imagePayload.length > Llm.MAX_IMAGE_DATA_URL) {
+                            oversizedImage = true
+                        } else if (images.size < maxImages && imagePayloadChars + imagePayload.length <= 24_000_000) {
+                            images.add(imagePayload)
+                            imagePayloadChars += imagePayload.length
+                            readableAttachmentCount++
+                        } else {
+                            unsupported.add(item.name + " (image limit reached)")
+                        }
                     }
-                } else if (mime.startsWith("audio/")) {
-                    val base64 = if (data.startsWith("data:")) data.substringAfter(',', "") else data
-                    when (val transcribed = Llm.transcribe(settings, app.settings.apiKey(), base64, mime)) {
-                        is LlmResult.Success -> {
-                            notes.add("Voice note")
-                            prompt = "The user attached a voice note. Transcript:\n${transcribed.text}\n\n${prompt.ifBlank { "Respond helpfully to the voice note." }}"
+                    AssistantAttachments.Kind.TEXT -> {
+                        val encoded = if (item.data.startsWith("data:")) item.data.substringAfter(',', "") else item.data
+                        val content = runCatching { String(Base64.decode(encoded, Base64.DEFAULT), Charsets.UTF_8) }.getOrDefault("").take(80_000)
+                        if (content.isNotBlank()) {
+                            notes.add("File: " + item.name)
+                            prompt = (prompt + "\n\nAttached file " + item.name + ":\n" + content).take(120_000)
+                            hasExtractedText = true
+                            readableAttachmentCount++
+                        } else unsupported.add(item.name)
+                    }
+                    AssistantAttachments.Kind.AUDIO -> {
+                        val base64 = if (item.data.startsWith("data:")) item.data.substringAfter(',', "") else item.data
+                        notes.add("Audio: " + item.name)
+                        audioParts.add(item to base64)
+                        readableAttachmentCount++
+                    }
+                    AssistantAttachments.Kind.DOCUMENT -> {
+                        val encoded = if (item.data.startsWith("data:")) item.data.substringAfter(',', "") else item.data
+                        val bytes = runCatching { Base64.decode(encoded, Base64.DEFAULT) }.getOrDefault(ByteArray(0))
+                        if (bytes.isEmpty()) {
+                            unsupported.add(item.name)
+                        } else if (AssistantAttachments.extension(item.name) == "pdf") {
+                            val pdf = AssistantAttachmentRenderer.renderPdf(app, bytes)
+                            val remaining = (maxImages - images.size).coerceAtLeast(0)
+                            val selected = mutableListOf<String>()
+                            var selectedChars = 0
+                            for (pageImage in pdf.images) {
+                                if (selected.size >= remaining) break
+                                if (imagePayloadChars + selectedChars + pageImage.length <= 24_000_000) {
+                                    selected.add(pageImage)
+                                    selectedChars += pageImage.length
+                                }
+                            }
+                            if (selected.isEmpty()) {
+                                unsupported.add(item.name + " (PDF could not be rendered)")
+                            } else {
+                                images.addAll(selected)
+                                imagePayloadChars += selectedChars
+                                readableAttachmentCount++
+                                notes.add("PDF: " + item.name + " (" + selected.size + "/" + pdf.pageCount + " pages)")
+                                if (pdf.pageCount > selected.size) warnings.add("Only the first " + selected.size + " pages of " + item.name + " were analysed.")
+                            }
+                        } else {
+                            val extracted = AssistantAttachments.extractDocumentText(item.name, bytes).take(80_000)
+                            if (extracted.isBlank()) {
+                                unsupported.add(item.name + " (no readable text found)")
+                            } else {
+                                notes.add("Document: " + item.name)
+                                prompt = (prompt + "\n\nAttached document " + item.name + ":\n" + extracted).take(120_000)
+                                hasExtractedText = true
+                                readableAttachmentCount++
+                            }
                         }
-                        is LlmResult.Failure -> {
-                            AppEvents.emit(
-                                "aiResult",
-                                JSONObject().put("requestId", requestId).put("chatId", "").put("kind", "assistant")
-                                    .put("error", transcribed.message),
-                            )
-                            return@execute
+                    }
+                    AssistantAttachments.Kind.VIDEO -> {
+                        val encoded = if (item.data.startsWith("data:")) item.data.substringAfter(',', "") else item.data
+                        val bytes = runCatching { Base64.decode(encoded, Base64.DEFAULT) }.getOrDefault(ByteArray(0))
+                        val frame = if (bytes.isNotEmpty()) AssistantAttachmentRenderer.renderVideoFrame(app, bytes) else null
+                        if (frame == null || images.size >= maxImages || imagePayloadChars + frame.length > 24_000_000) {
+                            unsupported.add(item.name + " (video preview unavailable)")
+                        } else {
+                            images.add(frame)
+                            imagePayloadChars += frame.length
+                            readableAttachmentCount++
+                            notes.add("Video: " + item.name + " (first frame only)")
+                            warnings.add("Only the first frame of " + item.name + " was analysed; its audio track was not transcribed.")
                         }
+                    }
+                    AssistantAttachments.Kind.ARCHIVE -> {
+                        val encoded = if (item.data.startsWith("data:")) item.data.substringAfter(',', "") else item.data
+                        val bytes = runCatching { Base64.decode(encoded, Base64.DEFAULT) }.getOrDefault(ByteArray(0))
+                        val extracted = if (bytes.isNotEmpty()) AssistantAttachments.extractDocumentText(item.name, bytes).take(80_000) else ""
+                        if (extracted.isBlank()) {
+                            unsupported.add(item.name + " (no readable files found)")
+                        } else {
+                            notes.add("Archive: " + item.name)
+                            prompt = (prompt + "\n\nExtracted archive contents from " + item.name + ":\n" + extracted).take(120_000)
+                            hasExtractedText = true
+                            readableAttachmentCount++
+                        }
+                    }
+                    AssistantAttachments.Kind.OTHER -> unsupported.add(item.name + " (unsupported format)")
+                }
+            }
+            if (unsupported.isNotEmpty()) {
+                notes.add("Unreadable: " + unsupported.joinToString(", "))
+                prompt = (prompt + "\n\nAttachment processing note: ClawLink could not read the contents of these files: " +
+                    unsupported.joinToString(", ") + ". Their contents were not provided to the model.").take(120_000)
+            }
+            if (warnings.isNotEmpty()) {
+                prompt = (prompt + "\n\nAttachment limits: " + warnings.joinToString(" ")).take(120_000)
+            }
+            val display = (clean.ifBlank {
+                when {
+                    images.isNotEmpty() || oversizedImage -> "Please analyse the attached image(s), document pages, or video preview."
+                    audioParts.isNotEmpty() -> "Please listen to this voice note and respond."
+                    else -> "Please review the attached file(s)."
+                }
+            } + notes.joinToString("") { " [$it]" }).take(32_000)
+            // Persist the user's turn before any attachment-specific failure (e.g. transcription)
+            // so a failed request does not disappear from history after the next snapshot reload.
+            app.store.addAssistant("user", display)
+            AppEvents.emit("assistant", JSONObject().put("role", "user").put("body", display))
+            if (oversizedImage) {
+                AppEvents.emit(
+                    "aiResult",
+                    JSONObject().put("requestId", requestId).put("chatId", "").put("kind", "assistant")
+                        .put("error", "An image attachment is too large. Choose an image under 6 MB."),
+                )
+                return@execute
+            }
+            if (attachments.isNotEmpty() && readableAttachmentCount == 0 && clean.isBlank()) {
+                AppEvents.emit(
+                    "aiResult",
+                    JSONObject().put("requestId", requestId).put("chatId", "").put("kind", "assistant")
+                        .put("error", "ClawLink could not read these attachment types yet. Try an image, audio file, text file, PDF, DOCX, XLSX, PPTX, RTF, OpenDocument file, EPUB, ZIP, or video preview."),
+                )
+                return@execute
+            }
+            for ((item, base64) in audioParts) {
+                val kind = AssistantAttachments.Kind.AUDIO
+                val mime = AssistantAttachments.inferMime(item.mime, item.name, kind)
+                when (val transcribed = Llm.transcribe(settings, app.settings.apiKey(), base64, mime)) {
+                    is LlmResult.Success -> {
+                        prompt = (prompt + "\n\nTranscript for " + item.name + ":\n" + transcribed.text).take(120_000)
+                    }
+                    is LlmResult.Failure -> {
+                        AppEvents.emit(
+                            "aiResult",
+                            JSONObject().put("requestId", requestId).put("chatId", "").put("kind", "assistant")
+                                .put("error", transcribed.message),
+                        )
+                        return@execute
                     }
                 }
             }
-            val display = (clean.ifBlank {
-                if (images.isNotEmpty()) "What is in this image?" else "Please listen to this voice note and respond."
-            } + notes.joinToString("") { " [$it]" }).take(32_000)
-            app.store.addAssistant("user", display)
-            AppEvents.emit("assistant", JSONObject().put("role", "user").put("body", display))
 
             val systemPrompt = buildString {
                 append("You are ClawLink Assistant inside a WhatsApp companion app. Be useful, concise and honest. ")
@@ -985,11 +1395,17 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
                     )
                 }
             }
-            val finalPrompt = prompt.ifBlank { "Help the user with the attached item." }
+            val finalPrompt = when {
+                clean.isNotBlank() -> prompt
+                hasExtractedText -> "Please read and summarise the attached document content.\n\n" + prompt
+                images.isNotEmpty() -> "Please analyse the attached image(s), document pages, or video preview.\n\n" + prompt
+                audioParts.isNotEmpty() -> "Please respond helpfully to the attached audio.\n\n" + prompt
+                else -> prompt.ifBlank { "Help the user with the attached item." }
+            }
             val finalMessages = contextMessages.dropLast(1) + LlmMessage(
                 "user",
                 finalPrompt,
-                images.firstOrNull(),
+                imageDataUrls = images,
             )
             val result = if (app.settings.current().aiEnabled) Llm.complete(settings, app.settings.apiKey(), finalMessages, systemPrompt) else LlmResult.Failure("AI was paused before the response completed.", false)
             if (result is LlmResult.Success && app.settings.current().aiEnabled) app.store.addAssistant("assistant", result.text)
@@ -1021,11 +1437,88 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
             }
         }
 
+    private fun applySocketState(rawState: String, fromReady: Boolean = false) {
+        val raw = rawState.uppercase()
+        if (raw.isBlank()) {
+            if (fromReady && connection != "CONNECTED" && !conflictHalted) {
+                updateState("CONNECTING", "WhatsApp client ready; checking the connection")
+            }
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (raw.contains("UNPAIRED") && hasStoredSession && unpairedSinceMs == 0L) {
+            unpairedSinceMs = now
+        } else if (!raw.contains("UNPAIRED")) {
+            unpairedSinceMs = 0L
+        }
+        val decision = SessionRetentionPolicy.routeSocketState(
+            rawState = raw,
+            hasStoredSession = hasStoredSession,
+            conflictHalted = conflictHalted,
+            unpairedSinceMs = unpairedSinceMs,
+            nowMs = now,
+            attempt = reconnectAttempts,
+        )
+        when (decision.action) {
+            SessionRetentionPolicy.Action.CONNECTED -> {
+                hasStoredSession = true
+                conflictHalted = false
+                unpairedSinceMs = 0L
+                reconnectAttempts = 0
+                staleHealthStrikes = 0
+                lastConnectedAtMs = now
+                persistSessionMetadata(hasSession = true, lastConnected = now, conflict = false)
+                AppEvents.emit("qr", JSONObject().put("clear", true))
+                updateState(decision.uiState, decision.detail)
+                CookieManager.getInstance().flush()
+                requestChats()
+            }
+            SessionRetentionPolicy.Action.HALT_CONFLICT -> {
+                conflictHalted = true
+                main.removeCallbacks(reconnectTask)
+                main.removeCallbacks(readyWatchdogTask)
+                persistSessionMetadata(hasStoredSession, lastConnectedAtMs, conflict = true)
+                updateState(decision.uiState, decision.detail)
+            }
+            SessionRetentionPolicy.Action.CONFIRMED_LOGOUT -> {
+                hasStoredSession = false
+                unpairedSinceMs = 0L
+                conflictHalted = false
+                main.removeCallbacks(reconnectTask)
+                persistSessionMetadata(hasSession = false, lastConnected = 0L, conflict = false)
+                updateState(decision.uiState, decision.detail)
+            }
+            SessionRetentionPolicy.Action.WAIT_UNPAIRED_GRACE -> {
+                updateState(decision.uiState, decision.detail)
+                val token = generation.current()
+                main.postDelayed({
+                    if (generation.isCurrent(token) && unpairedSinceMs > 0L && hasStoredSession) {
+                        applySocketState("UNPAIRED")
+                    }
+                }, decision.delayMs)
+            }
+            SessionRetentionPolicy.Action.FAST_RESTART -> {
+                updateState(decision.uiState, decision.detail)
+                scheduleReconnect(overrideDelayMs = decision.delayMs)
+            }
+            SessionRetentionPolicy.Action.RETRY_BACKOFF -> {
+                updateState(decision.uiState, decision.detail)
+                scheduleReconnect(overrideDelayMs = decision.delayMs)
+            }
+            SessionRetentionPolicy.Action.CONNECTING -> {
+                updateState(decision.uiState, decision.detail)
+            }
+        }
+    }
+
     private fun updateState(state: String, description: String) {
         val changed = connection != state || detail != description
         connection = state
         detail = description
-        if (state == "CONNECTED") prefs.edit().putLong("lastConnectedAt", System.currentTimeMillis()).apply()
+        if (state == "CONNECTED") {
+            lastConnectedAtMs = System.currentTimeMillis()
+            persistSessionMetadata(hasStoredSession, lastConnectedAtMs, conflictHalted)
+        }
         if (changed) AppEvents.emit("state", stateJson())
     }
 
@@ -1034,16 +1527,28 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
         .put("detail", detail)
         .put("networkAvailable", networkAvailable)
         .put("hasSession", hasStoredSession)
-        .put("lastConnectedAt", prefs.getLong("lastConnectedAt", 0L))
+        .put("conflictHalted", conflictHalted)
+        .put("lastConnectedAt", lastConnectedAtMs)
         .put("engineStartedAt", startedAtSec * 1000)
 
     fun logout() {
         main.post {
+            generation.next()
+            main.removeCallbacks(reconnectTask)
+            main.removeCallbacks(readyWatchdogTask)
+            phonePairingRetry?.let { main.removeCallbacks(it) }
+            phonePairingRetry = null
             ready = false
+            loadInFlight = false
+            conflictHalted = false
+            unpairedSinceMs = 0L
+            reconnectAttempts = 0
             pending.clear()
             hasStoredSession = false
-            prefs.edit().putBoolean("hasSession", false).putLong("lastConnectedAt", 0L).apply()
+            lastConnectedAtMs = 0L
+            persistSessionMetadata(hasSession = false, lastConnected = 0L, conflict = false, sync = true)
             updateState("LOGGED_OUT", "Scan the QR code to link WhatsApp")
+            AppEvents.emit("qr", JSONObject().put("clear", true))
             CookieManager.getInstance().removeAllCookies {
                 CookieManager.getInstance().flush()
                 WebStorage.getInstance().deleteAllData()
@@ -1065,45 +1570,59 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
 
         @JavascriptInterface
         fun onReady(json: String) {
-            ready = true
-            val socketState = runCatching { JSONObject(json).optString("state") }.getOrDefault("")
-            applySocketState(socketState, fromReady = true)
-            requestChats()
-            runScheduled()
+            val token = generation.current()
+            main.post {
+                if (!generation.isCurrent(token)) return@post
+                ready = true
+                loadInFlight = false
+                main.removeCallbacks(readyWatchdogTask)
+                val socketState = runCatching { JSONObject(json).optString("state") }.getOrDefault("")
+                applySocketState(socketState, fromReady = true)
+                requestChats()
+                runScheduled()
+            }
         }
 
         @JavascriptInterface
         fun onState(json: String) {
+            val token = generation.current()
             val raw = runCatching { JSONObject(json).optString("state") }.getOrDefault("")
-            applySocketState(raw)
+            main.post {
+                if (!generation.isCurrent(token)) return@post
+                applySocketState(raw)
+            }
+        }
+
+        @JavascriptInterface
+        fun onPairingCode(json: String) {
+            if (json.length > 256) return
+            val code = runCatching { JSONObject(json).optString("code") }.getOrDefault("")
+                .replace(Regex("[^A-Za-z0-9]"), "").uppercase()
+            if (!Regex("^[A-Z0-9]{8}$").matches(code)) return
+            AppEvents.emit("phone_pairing", JSONObject().put("status", "CODE_READY").put("code", code))
+        }
+
+        @JavascriptInterface
+        fun onPairingStatus(json: String) {
+            if (json.length > 1000) return
+            val payload = runCatching { JSONObject(json) }.getOrNull() ?: return
+            val status = payload.optString("status")
+            if (status !in setOf("STARTING", "OPENING_NUMBER_FORM", "ENTERING_NUMBER", "WAITING_FOR_CODE", "WAITING_FOR_NETWORK", "CODE_READY", "CANCELLED", "ERROR")) return
+            AppEvents.emit("phone_pairing", JSONObject().put("status", status).put("detail", payload.optString("detail").take(300)))
+        }
+
+        @JavascriptInterface
+        fun onQr(json: String) {
+            if (json.length > 260_000) return
+            val data = runCatching { JSONObject(json).optString("data") }.getOrDefault("")
+            if (!data.startsWith("data:image/png;base64,") || data.length > 250_000) return
+            // QR codes are short-lived pairing tokens. Keep them in memory only;
+            // do not persist or log their contents.
+            AppEvents.emit("qr", JSONObject().put("data", data))
         }
 
         private fun applySocketState(rawState: String, fromReady: Boolean = false) {
-            val raw = rawState.uppercase()
-            when {
-                raw == "CONNECTED" || raw == "OPEN" -> {
-                    hasStoredSession = true
-                    prefs.edit().putBoolean("hasSession", true).apply()
-                    updateState("CONNECTED", "Linked and listening for messages")
-                    CookieManager.getInstance().flush()
-                    requestChats()
-                }
-                raw.contains("UNPAIRED") || raw.contains("LOGGED") -> {
-                    if (hasStoredSession) {
-                        hasStoredSession = false
-                        prefs.edit().putBoolean("hasSession", false).apply()
-                    }
-                    updateState("LOGGED_OUT", "Scan the QR code to link WhatsApp")
-                }
-                raw == "OFFLINE" ->
-                    updateState("OFFLINE", "Waiting for a network connection")
-                raw.contains("CONFLICT") ->
-                    updateState("ERROR", "WhatsApp opened elsewhere. Reopen this session.")
-                raw.isNotBlank() ->
-                    updateState("CONNECTING", if (hasStoredSession) "Restoring your WhatsApp session" else "Connecting WhatsApp Web")
-                fromReady && connection != "CONNECTED" ->
-                    updateState("CONNECTING", "WhatsApp client ready; checking the connection")
-            }
+            this@WhatsAppEngine.applySocketState(rawState, fromReady)
         }
 
         @JavascriptInterface
@@ -1133,16 +1652,26 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
         }
 
         @JavascriptInterface
+        fun onMediaError(json: String) {
+            if (json.length > 4_000) return
+            val payload = runCatching { JSONObject(json) }.getOrNull() ?: return
+            val chatId = payload.optString("chatId").take(300)
+            val messageId = payload.optString("messageId").take(400)
+            val error = payload.optString("error").take(240).ifBlank { "Could not download this attachment." }
+            AppEvents.emit("mediaError", JSONObject().put("chatId", chatId).put("messageId", messageId).put("error", error))
+        }
+
+        @JavascriptInterface
         fun onMediaData(json: String) {
-            if (json.length > 24_000_000) return
+            if (json.length > 84_000_000) return
             ingest.execute {
                 try {
                     val payload = JSONObject(json)
                     val messageId = payload.optString("messageId")
                     val data = payload.optString("data")
-                    if (messageId.isBlank() || messageId.length > 400 || data.isBlank() || data.length > 20_000_000) return@execute
+                    if (messageId.isBlank() || messageId.length > 400 || data.isBlank() || data.length > 82_000_000) return@execute
                     val bytes = Base64.decode(data, Base64.DEFAULT)
-                    if (bytes.isEmpty() || bytes.size > 13 * 1024 * 1024) return@execute
+                    if (bytes.isEmpty() || bytes.size > 61 * 1024 * 1024) return@execute
                     val mime = payload.optString("mimetype").ifBlank { "application/octet-stream" }.lowercase().take(120)
                     val filename = payload.optString("filename").take(240)
                     val storedName = sha256Hex(messageId).take(32) + "." + safeMediaExtension(mime, filename)
@@ -1236,8 +1765,8 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
                         mediaDesc = mediaDesc, senderId = message.senderId,
                     )
                     app.archive.enqueue(JSONObject().apply {
-                        put("id", message.id); put("chatId", message.chatId); put("chatName", message.chatName)
-                        put("body", message.body); put("sender", message.sender.ifBlank { if (message.fromMe) "Me" else message.chatName })
+                        put("id", message.id); put("chatId", message.chatId); put("chatName", archiveChatName(message.chatId, message.chatName))
+                        put("body", message.body); put("sender", message.sender.ifBlank { if (message.fromMe) "Me" else archiveChatName(message.chatId, message.chatName) })
                         put("timestamp", message.timestamp); put("fromMe", message.fromMe); put("type", message.type)
                         put("kind", when { message.type.contains("channel", true) || message.chatId.endsWith("@newsletter") -> "channel"; message.isGroup -> "group"; else -> "personal" })
                     })
@@ -1272,9 +1801,9 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
                 type = send.type,
             )
             app.archive.enqueue(JSONObject().apply {
-                put("id", id); put("chatId", send.chatId); put("chatName", send.chatId.substringBefore('@'))
+                put("id", id); put("chatId", send.chatId); put("chatName", archiveChatName(send.chatId))
                 put("body", send.text); put("sender", "Me"); put("timestamp", ts); put("fromMe", true); put("type", send.type)
-                put("kind", if (send.chatId.endsWith("@g.us")) "group" else "personal")
+                put("kind", when { send.chatId.endsWith("@newsletter") -> "channel"; send.chatId.endsWith("@g.us") -> "group"; else -> "personal" })
             })
             app.sounds.sent()
             send.scheduledId?.let { app.store.markScheduled(it, "sent") }
@@ -1367,7 +1896,9 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
     companion object {
         private const val TAG = "ClawLinkWA"
         private const val WHATSAPP_URL = "https://web.whatsapp.com/"
-        private const val KEEP_ALIVE_MS = 4 * 60 * 1000L
+        private const val KEEP_ALIVE_MS = 45_000L
+        private const val READY_TIMEOUT_MS = 45_000L
+        private const val MAX_STALE_HEALTH_STRIKES = 6
         private const val CHAT_SYNC_MIN_INTERVAL_MS = 15_000L
         const val FILE_REQUEST = 4101
         private val MEDIA_TYPES = setOf("image", "video", "ptt", "audio", "document", "sticker")

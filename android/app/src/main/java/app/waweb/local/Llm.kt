@@ -13,6 +13,7 @@ data class LlmMessage(
     val role: String,
     val content: String,
     val imageDataUrl: String? = null,
+    val imageDataUrls: List<String> = emptyList(),
 )
 
 sealed interface LlmResult {
@@ -26,16 +27,20 @@ object Llm {
 
     fun isLocalEndpoint(rawUrl: String): Boolean {
         val uri = runCatching { URI(rawUrl) }.getOrNull() ?: return false
-        if (uri.scheme != "http") return false
+        if (uri.scheme?.lowercase() != "http") return false
         val host = uri.host?.lowercase().orEmpty()
-        if (host == "localhost" || host == "::1" || host.startsWith("127.") ||
-            host.startsWith("10.") || host.startsWith("192.168.")
-        ) return true
-        if (host.startsWith("172.")) {
-            val second = host.split('.').getOrNull(1)?.toIntOrNull()
-            return second in 16..31
+        if (host == "localhost" || host == "::1" || host == "[::1]") return true
+        val parts = host.split('.')
+        if (parts.size != 4) return false
+        val octets = parts.map { it.toIntOrNull() ?: return false }
+        if (octets.any { it !in 0..255 }) return false
+        return when (octets[0]) {
+            127 -> true
+            10 -> true
+            192 -> octets[1] == 168
+            172 -> octets[1] in 16..31
+            else -> false
         }
-        return false
     }
 
     fun isValidEndpoint(rawUrl: String): Boolean {
@@ -130,42 +135,53 @@ object Llm {
         } finally { connection?.disconnect() }
     }
 
-    private fun request(
+    internal fun buildPayload(
         settings: AppSettings,
-        apiKey: String,
         messages: List<LlmMessage>,
         systemOverride: String?,
-    ): LlmResult {
-        val payload = JSONObject().apply {
-            put("model", settings.model)
-            put("temperature", settings.temperature)
-            put("max_tokens", settings.maxTokens)
-            put("messages", JSONArray().apply {
-                put(JSONObject().apply {
-                    put("role", "system")
-                    put("content", systemOverride?.takeIf { it.isNotBlank() } ?: settings.systemPrompt)
-                })
-                messages.takeLast(settings.contextMessages).forEach { message ->
+    ): JSONObject = JSONObject().apply {
+        put("model", settings.model)
+        put("temperature", settings.temperature)
+        put("max_tokens", settings.maxTokens)
+        put("messages", JSONArray().apply {
+            put(messageJson("system", systemOverride?.takeIf { it.isNotBlank() } ?: settings.systemPrompt))
+            messages.takeLast(settings.contextMessages).forEach { message ->
+                val images = (listOfNotNull(message.imageDataUrl) + message.imageDataUrls)
+                    .filter { it.startsWith("data:image/") && it.length <= MAX_IMAGE_DATA_URL }
+                    .distinct()
+                val role = if (message.role == "assistant") "assistant" else "user"
+                if (images.isNotEmpty()) {
                     put(JSONObject().apply {
-                        put("role", if (message.role == "assistant") "assistant" else "user")
-                        val image = message.imageDataUrl
-                        if (!image.isNullOrBlank() && image.startsWith("data:image/") && image.length <= MAX_IMAGE_DATA_URL) {
-                            put("content", JSONArray().apply {
-                                put(JSONObject().put("type", "text").put("text", message.content.take(48_000)))
+                        put("role", role)
+                        put("content", JSONArray().apply {
+                            put(JSONObject().put("type", "text").put("text", message.content.take(48_000)))
+                            images.forEach { image ->
                                 put(
                                     JSONObject().put("type", "image_url").put(
                                         "image_url",
                                         JSONObject().put("url", image),
                                     ),
                                 )
-                            })
-                        } else {
-                            put("content", message.content.take(48_000))
-                        }
+                            }
+                        })
                     })
+                } else {
+                    put(messageJson(role, message.content.take(48_000)))
                 }
-            })
-        }
+            }
+        })
+    }
+
+    private fun messageJson(role: String, content: String): JSONObject =
+        JSONObject().put("role", role).put("content", content)
+
+    private fun request(
+        settings: AppSettings,
+        apiKey: String,
+        messages: List<LlmMessage>,
+        systemOverride: String?,
+    ): LlmResult {
+        val payload = buildPayload(settings, messages, systemOverride)
 
         var connection: HttpURLConnection? = null
         return try {

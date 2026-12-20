@@ -109,7 +109,20 @@ class SessionService : Service() {
         }
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        app.engine.flushSession()
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        if (level >= TRIM_MEMORY_BACKGROUND) {
+            app.engine.flushSession()
+        }
+        super.onTrimMemory(level)
+    }
+
     override fun onDestroy() {
+        app.engine.flushSession()
         AppEvents.remove(listener)
         if (wakeLock?.isHeld == true) wakeLock?.release()
         wakeLock = null

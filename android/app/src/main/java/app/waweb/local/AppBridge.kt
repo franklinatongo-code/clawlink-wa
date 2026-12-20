@@ -1,9 +1,14 @@
 package app.waweb.local
 
+import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
+import android.provider.ContactsContract
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
@@ -36,11 +41,18 @@ class AppBridge(
         .put("settings", app.settings.publicJson())
         .put("chats", app.store.chatsJson())
         .put("stats", app.store.statsJson())
+        .put("selectedChatIds", org.json.JSONArray(app.store.selectedChatIds().toList()))
         .put("assistant", app.store.assistantJson())
         .put("scheduled", app.store.scheduledJson())
         .put("quickReplies", app.store.quickRepliesJson())
         .put("rules", app.store.rulesJson())
         .toString()
+
+    @JavascriptInterface
+    fun setChatAvatar(chatId: String, dataUrl: String): Boolean = app.store.setCustomChatAvatar(chatId, dataUrl)
+
+    @JavascriptInterface
+    fun clearChatAvatar(chatId: String): Boolean = app.store.clearCustomChatAvatar(chatId)
 
     @JavascriptInterface
     fun getExportMessages(chatId: String): String {
@@ -67,13 +79,45 @@ class AppBridge(
     }
 
     @JavascriptInterface
+    fun openAddContact(name: String, phone: String, email: String): Boolean {
+        val cleanName = name.trim().take(80)
+        val cleanPhone = phone.trim().take(24)
+        val cleanEmail = email.trim().take(120)
+        val digits = cleanPhone.filter { it.isDigit() }
+        if (cleanName.isBlank() || digits.length !in 7..15) return false
+        if (cleanEmail.isNotBlank() && !android.util.Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) return false
+        return try {
+            val intent = Intent(Intent.ACTION_INSERT).apply {
+                type = ContactsContract.Contacts.CONTENT_TYPE
+                putExtra(ContactsContract.Intents.Insert.NAME, cleanName)
+                putExtra(ContactsContract.Intents.Insert.PHONE, cleanPhone)
+                if (cleanEmail.isNotBlank()) putExtra(ContactsContract.Intents.Insert.EMAIL, cleanEmail)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun openExternalLink(value: String): Boolean {
+        val uri = runCatching { Uri.parse(value.trim()) }.getOrNull() ?: return false
+        if (uri.scheme?.lowercase() !in setOf("http", "https", "mailto", "tel")) return false
+        if (uri.scheme?.lowercase() in setOf("http", "https") && uri.host.isNullOrBlank()) return false
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            app.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @JavascriptInterface
     fun openMedia(url: String): Boolean {
-        val prefix = "https://appassets.androidplatform.net/media/"
-        if (!url.startsWith(prefix)) return false
-        val name = url.removePrefix(prefix).substringBefore('?').substringBefore('#')
-        if (name.isBlank() || name.length > 160 || name.contains('/') || name.contains('\\') || name.contains("..")) return false
-        val file = File(File(app.filesDir, "clawlink-media"), name)
-        if (!file.isFile) return false
+        val file = resolveMediaFile(url) ?: return false
         return try {
             val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
             val uri: Uri = FileProvider.getUriForFile(app, BuildConfig.APPLICATION_ID + ".fileprovider", file)
@@ -88,8 +132,50 @@ class AppBridge(
     }
 
     @JavascriptInterface
+    fun saveMedia(url: String, requestedName: String): Boolean {
+        val file = resolveMediaFile(url) ?: return false
+        if (Build.VERSION.SDK_INT < 29) return false
+        val fallbackName = "ClawLink-attachment." + file.extension.ifBlank { "bin" }
+        val safeName = requestedName.trim()
+            .replace(Regex("[^A-Za-z0-9._ -]"), "_")
+            .trim('.')
+            .take(160)
+            .ifBlank { fallbackName }
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
+            ?: "application/octet-stream"
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ClawLink")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val resolver = app.contentResolver
+        val destination = runCatching {
+            resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        }.getOrNull() ?: return false
+        return try {
+            val output = resolver.openOutputStream(destination) ?: throw IllegalStateException("Download stream unavailable")
+            output.use { stream -> file.inputStream().use { input -> input.copyTo(stream) } }
+            val completed = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+            resolver.update(destination, completed, null, null)
+            true
+        } catch (_: Exception) {
+            runCatching { resolver.delete(destination, null, null) }
+            false
+        }
+    }
+
+    private fun resolveMediaFile(url: String): File? {
+        val prefix = "https://appassets.androidplatform.net/media/"
+        if (!url.startsWith(prefix)) return null
+        val name = url.removePrefix(prefix).substringBefore('?').substringBefore('#')
+        if (name.isBlank() || name.length > 160 || name.contains('/') || name.contains(92.toChar()) || name.contains("..")) return null
+        return File(File(app.filesDir, "clawlink-media"), name).takeIf { it.isFile }
+    }
+
+    @JavascriptInterface
     fun saveSettings(json: String): String = try {
-        if (json.length > 100_000) throw IllegalArgumentException("Settings payload too large")
+        if (json.length > 300_000) throw IllegalArgumentException("Settings payload too large")
         val patch = JSONObject(json)
         val before = app.settings.current()
         val updated = app.settings.update(patch)
@@ -109,7 +195,22 @@ class AppBridge(
     fun chooseArchiveFolder() { host.chooseArchiveFolder() }
 
     @JavascriptInterface
-    fun testObsidian(baseUrl: String, apiKey: String, vaultPath: String): String = app.archive.testObsidian(baseUrl, apiKey, vaultPath)
+    fun testObsidian(requestId: String, baseUrl: String, apiKey: String, vaultPath: String) {
+        if (requestId.length > 120 || baseUrl.length > 1000 || apiKey.length > 500 || vaultPath.length > 500) {
+            AppEvents.emit("obsidianResult", JSONObject().put("requestId", requestId.take(120)).put("ok", false).put("message", "Check the Obsidian address and API key."))
+            return
+        }
+        // Network tests must not block the WebView JavaScript bridge thread.
+        Thread {
+            val effectiveKey = apiKey.trim().ifBlank { ObsidianKeyStore(app).get() }
+            val parsed = try {
+                JSONObject(app.archive.testObsidian(baseUrl, effectiveKey, vaultPath))
+            } catch (_: Exception) {
+                JSONObject().put("ok", false).put("message", "Could not reach Obsidian.")
+            }
+            AppEvents.emit("obsidianResult", parsed.put("requestId", requestId))
+        }.start()
+    }
 
     @JavascriptInterface
     fun getArchiveStatus(): String = app.archive.statusJson().toString()
@@ -171,6 +272,34 @@ class AppBridge(
         return true
     }
 
+    /** Replace the native AI reply allowlist (used by ReplyPolicy SELECTED scope). */
+    @JavascriptInterface
+    fun setSelectedChats(json: String): Boolean {
+        if (json.isBlank() || json.length > 400_000) return false
+        return try {
+            val array = JSONArray(json)
+            val ids = linkedSetOf<String>()
+            for (index in 0 until array.length()) {
+                if (ids.size >= 5_000) break
+                val raw = array.optString(index).trim()
+                if (raw.length !in 5..300) continue
+                if (raw == "status@broadcast") continue
+                if (!(raw.endsWith("@c.us") || raw.endsWith("@s.whatsapp.net") ||
+                            raw.endsWith("@lid") || raw.endsWith("@g.us") || raw.endsWith("@newsletter"))
+                ) continue
+                ids.add(raw)
+            }
+            app.store.setSelectedChats(ids.toList())
+            AppEvents.emit("settings", app.settings.publicJson())
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun getSelectedChats(): String = JSONArray(app.store.selectedChatIds().toList()).toString()
+
     @JavascriptInterface
     fun setChatPrompt(chatId: String, prompt: String): Boolean {
         if (chatId.isBlank() || chatId.length > 300 || prompt.length > 4_000) return false
@@ -207,9 +336,15 @@ class AppBridge(
     }
 
     @JavascriptInterface
+    fun downloadMedia(chatId: String, messageId: String): Boolean {
+        if (chatId.isBlank() || chatId.length > 300 || messageId.isBlank() || messageId.length > 400) return false
+        return app.engine.downloadMedia(chatId, messageId)
+    }
+
+    @JavascriptInterface
     fun sendMedia(chatId: String, dataUrl: String, filename: String, caption: String, asVoice: Boolean, asSticker: Boolean): String {
-        if (chatId.isBlank() || chatId.length > 300 || dataUrl.length > 22_000_000) {
-            return JSONObject().put("error", "Choose a file smaller than 16 MB.").toString()
+        if (chatId.isBlank() || chatId.length > 300 || dataUrl.length > 23_000_000) {
+            return JSONObject().put("error", "Choose a file up to 16 MB.").toString()
         }
         val comma = dataUrl.indexOf(',')
         if (!dataUrl.startsWith("data:") || comma < 0 || !dataUrl.substring(0, comma).contains(";base64")) {
@@ -253,12 +388,20 @@ class AppBridge(
 
 
     @JavascriptInterface
-    fun discoverModels(baseUrl: String, apiKey: String): String {
-        if (baseUrl.length > 1000 || apiKey.length > 500) return JSONObject().put("error", "Invalid provider details.").toString()
-        return when (val result = Llm.listModels(baseUrl.trim(), apiKey.trim().ifBlank { app.settings.apiKey() })) {
-            is LlmResult.Success -> JSONObject().put("models", JSONArray(result.text)).put("ok", true).toString()
-            is LlmResult.Failure -> JSONObject().put("error", result.message).put("ok", false).toString()
+    fun discoverModels(requestId: String, baseUrl: String, apiKey: String) {
+        if (requestId.length > 120 || baseUrl.length > 1000 || apiKey.length > 500) {
+            AppEvents.emit("modelsResult", JSONObject().put("requestId", requestId.take(120)).put("ok", false).put("error", "Invalid provider details."))
+            return
         }
+        // Provider discovery can take seconds; run it off the bridge thread and
+        // report back asynchronously so the interface stays responsive.
+        Thread {
+            val payload = when (val result = Llm.listModels(baseUrl.trim(), apiKey.trim().ifBlank { app.settings.apiKey() })) {
+                is LlmResult.Success -> JSONObject().put("ok", true).put("models", JSONArray(result.text))
+                is LlmResult.Failure -> JSONObject().put("ok", false).put("error", result.message)
+            }
+            AppEvents.emit("modelsResult", payload.put("requestId", requestId))
+        }.start()
     }
 
     @JavascriptInterface
@@ -321,8 +464,30 @@ class AppBridge(
     }
 
     @JavascriptInterface
+    fun requestPhonePairing(phoneNumber: String) {
+        val normalized = phoneNumber.trim().replace(Regex("[^0-9+]"), "")
+        if (!Regex("^\\+?[0-9]{7,15}$").matches(normalized)) {
+            AppEvents.emit("phone_pairing", JSONObject().put("status", "ERROR").put("detail", "Enter a valid phone number with country code."))
+            return
+        }
+        app.engine.requestPhonePairing(normalized)
+    }
+
+    @JavascriptInterface
+    fun requestPairing() {
+        app.engine.cancelPhonePairing()
+        // The WhatsApp Web runtime stays hidden in its persistent WebView. Only
+        // the QR image and connection state are surfaced in ClawLink's own UI.
+        app.engine.reconnect()
+    }
+
+    @JavascriptInterface
     fun openWhatsApp(chatId: String) {
-        main.post { host.showWhatsApp(if (chatId.length <= 300) chatId else "") }
+        // Compatibility for older UI actions: never expose or navigate to the
+        // WhatsApp Web screen. Keep the engine in the background and let the
+        // native ClawLink interface handle the conversation.
+        app.engine.requestLive()
+        if (chatId.isNotBlank() && chatId.length <= 300) app.engine.openChat(chatId)
     }
 
     @JavascriptInterface
@@ -365,6 +530,51 @@ class AppBridge(
         app.store.clearHistory()
         AppEvents.emit("chats", JSONObject())
         AppEvents.emit("assistantCleared", JSONObject())
+    }
+
+    @JavascriptInterface
+    fun startNarration(itemsJson: String): Boolean {
+        if (itemsJson.isBlank() || itemsJson.length > 1_500_000) return false
+        return try {
+            val input = JSONArray(itemsJson)
+            val safe = JSONArray()
+            for (i in 0 until minOf(input.length(), 400)) {
+                val item = input.optJSONObject(i) ?: continue
+                val text = item.optString("text").trim().take(3500)
+                if (text.isBlank()) continue
+                val kind = item.optString("kind").takeIf { it in setOf("incoming", "outgoing", "description") } ?: "incoming"
+                safe.put(JSONObject().put("text", text).put("kind", kind)
+                    .put("sender", item.optString("sender").take(180))
+                    .put("id", item.optString("id").take(400))
+                    .put("chatId", item.optString("chatId").take(300)))
+            }
+            if (safe.length() == 0) false else { NarrationService.start(app, safe); true }
+        } catch (_: Exception) { false }
+    }
+
+    @JavascriptInterface
+    fun getPendingNarration(chatId: String): String {
+        if (chatId.isBlank() || chatId.length > 300) return "[]"
+        return app.store.pendingNarrationJson(chatId).toString()
+    }
+
+    @JavascriptInterface
+    fun stopNarration() = NarrationService.stop(app)
+
+    @JavascriptInterface
+    fun controlNarration(action: String) { if (action in setOf("pause", "resume", "skip")) NarrationService.control(app, action) }
+
+    @JavascriptInterface
+    fun setLiveNarration(enabled: Boolean) {
+        NarrationService.setLive(app, enabled)
+    }
+
+    @JavascriptInterface
+    fun isLiveNarrationEnabled(): Boolean = NarrationService.isLiveEnabled(app)
+
+    @JavascriptInterface
+    fun setChatNarrationEnabled(chatId: String, enabled: Boolean) {
+        if (chatId.isNotBlank() && chatId.length <= 300) NarrationService.setChatEnabled(app, chatId, enabled)
     }
 
     @JavascriptInterface

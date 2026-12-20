@@ -18,6 +18,8 @@ data class AppSettings(
     val quietHours: Boolean = false,
     val quietStart: String = "22:00",
     val quietEnd: String = "07:00",
+    val attentionEnabled: Boolean = false,
+    val attentionGroups: Boolean = true,
     val theme: String = "SYSTEM",
     val accent: String = "GREEN",
     val compact: Boolean = false,
@@ -61,6 +63,8 @@ data class AppSettings(
     val wallpaperDim: Int = 35,
     // Local fallback avatar used only when a WhatsApp profile photo is unavailable.
     val defaultAvatar: String = "",
+    val groupDefaultAvatar: String = "",
+    val channelDefaultAvatar: String = "",
     val localArchiveEnabled: Boolean = false,
     val localArchiveUri: String = "",
     val obsidianEnabled: Boolean = false,
@@ -83,6 +87,8 @@ data class AppSettings(
         put("quietHours", quietHours)
         put("quietStart", quietStart)
         put("quietEnd", quietEnd)
+        put("attentionEnabled", attentionEnabled)
+        put("attentionGroups", attentionGroups)
         put("theme", theme)
         put("accent", accent)
         put("compact", compact)
@@ -117,6 +123,8 @@ data class AppSettings(
         put("wallpaper", wallpaper)
         put("wallpaperDim", wallpaperDim)
         put("defaultAvatar", defaultAvatar)
+        put("groupDefaultAvatar", groupDefaultAvatar)
+        put("channelDefaultAvatar", channelDefaultAvatar)
         put("localArchiveEnabled", localArchiveEnabled)
         put("localArchiveUri", localArchiveUri)
         put("obsidianEnabled", obsidianEnabled)
@@ -142,6 +150,8 @@ data class AppSettings(
                 quietHours = json.optBoolean("quietHours", d.quietHours),
                 quietStart = json.optString("quietStart", d.quietStart),
                 quietEnd = json.optString("quietEnd", d.quietEnd),
+                attentionEnabled = json.optBoolean("attentionEnabled", d.attentionEnabled),
+                attentionGroups = json.optBoolean("attentionGroups", d.attentionGroups),
                 theme = json.optString("theme", d.theme).uppercase(),
                 accent = json.optString("accent", d.accent).uppercase(),
                 compact = json.optBoolean("compact", d.compact),
@@ -175,7 +185,9 @@ data class AppSettings(
                 transcriptionModel = json.optString("transcriptionModel", d.transcriptionModel).trim().ifBlank { d.transcriptionModel }.take(60),
                 wallpaper = json.optString("wallpaper", d.wallpaper).trim().take(80),
                 wallpaperDim = json.optInt("wallpaperDim", d.wallpaperDim).coerceIn(0, 85),
-                defaultAvatar = json.optString("defaultAvatar", d.defaultAvatar).take(80_000),
+                defaultAvatar = json.optString("defaultAvatar", d.defaultAvatar).take(120_000),
+                groupDefaultAvatar = json.optString("groupDefaultAvatar", d.groupDefaultAvatar).take(120_000),
+                channelDefaultAvatar = json.optString("channelDefaultAvatar", d.channelDefaultAvatar).take(120_000),
                 localArchiveEnabled = json.optBoolean("localArchiveEnabled", d.localArchiveEnabled),
                 localArchiveUri = json.optString("localArchiveUri", d.localArchiveUri),
                 obsidianEnabled = json.optBoolean("obsidianEnabled", d.obsidianEnabled),
