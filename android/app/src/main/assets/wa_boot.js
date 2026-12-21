@@ -581,7 +581,7 @@
     var added = 0;
     for (var i = (models || []).length - 1; i >= 0 && added < (limit || 24); i--) {
       var msg = models[i];
-      if (!msg || !MEDIA_TYPES[msg.type] || !msg.mediaObject) continue;
+      if (!msg || !MEDIA_TYPES[msg.type]) continue;
       var messageId = mediaIdOf(msg);
       if (!messageId || mediaAttempted[messageId] || mediaPending[messageId]) continue;
       mediaPending[messageId] = true;
@@ -606,7 +606,22 @@
           }
         }
       }
-      if (!message || msgChatId(message) !== chatId || !MEDIA_TYPES[message.type] || !message.mediaObject) {
+      if (!message) {
+        // Older messages are often evicted from the global Msg collection but
+        // still live on the loaded chat's message collection.
+        try {
+          var chat = window.require('WAWebCollections').Chat?.get(chatId);
+          var chatMsgs = chat && chat.msgs && (chat.msgs._models || chat.msgs.models || (typeof chat.msgs.getModelsArray === 'function' ? chat.msgs.getModelsArray() : []));
+          for (var j = 0; j < (chatMsgs || []).length; j++) {
+            var chatCandidate = chatMsgs[j];
+            if (chatCandidate && serialized(chatCandidate.id) === messageId) {
+              message = chatCandidate;
+              break;
+            }
+          }
+        } catch (e) {}
+      }
+      if (!message || msgChatId(message) !== chatId || !MEDIA_TYPES[message.type]) {
         emit('onMediaError', { chatId: chatId, messageId: messageId, error: 'This attachment is not available in the current WhatsApp session.' });
         return false;
       }

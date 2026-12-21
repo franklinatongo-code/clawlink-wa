@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import java.io.File
 
 class SoundPlayer(private val context: Context) {
     private val pool = SoundPool.Builder()
@@ -22,9 +23,25 @@ class SoundPlayer(private val context: Context) {
     private var sentId = 0
 
     init {
-        incomingId = runCatching { pool.load(context.assets.openFd("app/message-pop.mp3"), 1) }.getOrDefault(0)
-        sentId = runCatching { pool.load(context.assets.openFd("app/sent-pop.mp3"), 1) }.getOrDefault(0)
+        incomingId = loadAsset("message-pop.mp3")
+        sentId = loadAsset("sent-pop.mp3")
     }
+
+    /**
+     * SoundPool.load(AssetFileDescriptor) only works for uncompressed assets and
+     * fails for the packaged MP3 files, which silently disabled every sound.
+     * Copy the asset once into the app cache and load the real file instead.
+     */
+    private fun loadAsset(name: String): Int = runCatching {
+        val dir = File(context.cacheDir, "sounds").apply { mkdirs() }
+        val file = File(dir, name)
+        if (!file.isFile || file.length() == 0L) {
+            context.assets.open("app/$name").use { input ->
+                file.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+        pool.load(file.absolutePath, 1)
+    }.getOrDefault(0)
 
     fun incoming() {
         val settings = (context.applicationContext as ClawLinkApplication).settings.current()
@@ -37,9 +54,15 @@ class SoundPlayer(private val context: Context) {
         if (settings.sentSound && sentId != 0) pool.play(sentId, 0.45f, 0.45f, 1, 0, 1f)
     }
 
+    /** Plays a sample for the Settings preview button even when the cue is muted. */
     fun preview(kind: String) {
+        if (kind == "vibration") { previewVibration(); return }
         val id = if (kind == "sent") sentId else incomingId
         if (id != 0) pool.play(id, 0.8f, 0.8f, 1, 0, 1f)
+    }
+
+    fun previewVibration() {
+        vibrate()
     }
 
     private fun vibrate() {

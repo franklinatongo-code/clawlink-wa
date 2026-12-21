@@ -1,0 +1,342 @@
+/* Assistant conversation surface.
+   Mobile rule: the primary bottom navigation stays visible at all times.
+   The Assistant composer is a separate, opaque dock in normal flex flow
+   directly above that navigation bar, so the transcript clips exactly at the
+   composer edge and nothing overlaps or jumps when the keyboard opens. */
+#page-assistant {
+  min-height: 0;
+}
+
+@media (max-width: 760px), (hover: none) and (pointer: coarse), (max-width: 1000px) and (max-height: 500px) and (orientation: landscape) {
+  .app-shell.assistant-chat-open:not(.chat-open),
+  .app-shell.assistant-chat-open:not(.chat-open) .main-shell {
+    height: 100dvh !important;
+    min-height: 0 !important;
+    background: transparent !important;
+  }
+  .app-shell.assistant-chat-open:not(.chat-open) {
+    padding-top: 0 !important;
+    padding-bottom: var(--android-keyboard-inset, 0px) !important;
+  }
+  .app-shell.assistant-chat-open:not(.chat-open) .mobile-header {
+    display: none !important;
+  }
+  #page-assistant.active {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    height: 100% !important;
+    min-height: 0 !important;
+    overflow: hidden;
+    isolation: isolate;
+    background-color: var(--surface);
+    background-size: cover;
+    background-position: center center;
+    background-repeat: no-repeat;
+  }
+  #page-assistant::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background: var(--chat-wallpaper-image, url("wallpapers/default-chat.jpg")) center center / cover no-repeat;
+  }
+  #page-assistant > .chat-wallpaper-video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    min-height: 100%;
+    object-fit: cover;
+    z-index: 0;
+    pointer-events: none;
+    background: #101418;
+    opacity: 0;
+    transition: opacity .25s ease;
+  }
+  #page-assistant > .chat-wallpaper-video.wallpaper-video-ready { opacity: 1; }
+  #page-assistant > .wallpaper-video-audio-toggle {
+    position: absolute;
+    z-index: 7;
+    right: 12px;
+    bottom: 128px;
+    min-height: 30px;
+    padding: 0 10px;
+    border-radius: 14px;
+    background: rgba(16, 22, 28, .62);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+  }
+  #page-assistant > .conversation-header {
+    position: absolute;
+    z-index: 8;
+  }
+  #page-assistant .message-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: calc(var(--android-status-inset, 24px) + 76px) 12px 14px !important;
+    background: transparent !important;
+    background-image: none !important;
+    overscroll-behavior-y: contain;
+  }
+
+  /* Attachments tray sits just above the composer, in flow. */
+  #page-assistant > #assistant-attachments {
+    position: relative;
+    z-index: 21;
+    flex: 0 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 10px 6px;
+    padding: 6px 8px;
+    max-height: 96px;
+    overflow-y: auto;
+    border-radius: 16px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .16);
+  }
+  #page-assistant > #assistant-attachments[hidden] { display: none !important; }
+
+  /* Composer dock: the primary bottom navigation is hidden inside the AI
+     conversation, so the composer floats just above the gesture/nav inset. */
+  #page-assistant > #assistant-form {
+    position: relative;
+    z-index: 20;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0 10px calc(8px + max(var(--android-nav-inset, 0px), env(safe-area-inset-bottom, 0px)));
+    padding: 8px 10px;
+    box-sizing: border-box;
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    background: var(--surface) !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
+    transition: border-color .18s ease, box-shadow .18s ease;
+  }
+  #page-assistant > #assistant-form[hidden] { display: none !important; }
+  #page-assistant #assistant-form .composer-input-wrap {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  #page-assistant #assistant-input {
+    flex: 1 1 auto;
+    order: 0;
+    width: 1px;
+    min-width: 0;
+    height: 38px !important;
+    min-height: 38px !important;
+    max-height: 136px !important;
+    margin: 0;
+    padding: 8px 4px;
+    box-sizing: border-box;
+    border: 0;
+    outline: 0;
+    border-radius: 0;
+    resize: none;
+    background: transparent !important;
+    color: var(--ink);
+    font: inherit;
+    font-size: 14px;
+    line-height: 1.4;
+    overflow-x: hidden;
+    overflow-y: hidden;
+  }
+  #page-assistant #assistant-input::placeholder { color: var(--muted); opacity: 1; }
+  #page-assistant #assistant-form .assistant-plus-button,
+  #page-assistant #assistant-form .assistant-image-button {
+    display: grid;
+    place-items: center;
+    flex: 0 0 34px;
+    width: 34px;
+    min-width: 34px;
+    height: 38px;
+    padding: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--muted);
+  }
+  :root[data-theme="LIGHT"] #page-assistant #assistant-form .assistant-plus-button,
+  :root[data-theme="LIGHT"] #page-assistant #assistant-form .assistant-image-button { color: #344258; }
+  #page-assistant #assistant-form .assistant-plus-button svg,
+  #page-assistant #assistant-form .assistant-image-button svg { width: 22px; height: 22px; }
+  #page-assistant #assistant-form .assistant-mic-button,
+  #page-assistant #assistant-form #assistant-send {
+    display: grid;
+    place-items: center;
+    flex: 0 0 44px;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+    border-radius: 50%;
+    background: #00bfae;
+    color: #06211e;
+  }
+  #page-assistant #assistant-form .assistant-mic-button svg,
+  #page-assistant #assistant-form #assistant-send svg { width: 23px; height: 23px; }
+  #page-assistant #assistant-form .assistant-mic-button[hidden],
+  #page-assistant #assistant-form #assistant-send[hidden] { display: none !important; }
+
+  /* Multi-line drafts wrap the controls below a full-width text field. */
+  #page-assistant #assistant-form.composer-expanded {
+    flex-wrap: wrap;
+    align-content: flex-end;
+    align-items: center;
+    justify-content: flex-end;
+  }
+  #page-assistant #assistant-form.composer-expanded .composer-input-wrap {
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+  }
+  #page-assistant #assistant-form.composer-expanded #assistant-input {
+    flex: 1 0 100% !important;
+    width: 100% !important;
+    min-width: 100% !important;
+    max-width: 100% !important;
+    max-height: 136px !important;
+    padding: 8px 10px;
+    overflow-y: auto !important;
+  }
+  #page-assistant #assistant-form.composer-expanded .assistant-plus-button,
+  #page-assistant #assistant-form.composer-expanded .assistant-image-button,
+  #page-assistant #assistant-form.composer-expanded .assistant-mic-button,
+  #page-assistant #assistant-form.composer-expanded #assistant-send { order: 1; }
+
+  /* With the keyboard open the primary nav steps aside so the composer sits
+     directly above the keyboard inside the resized app shell. */
+  :root[data-keyboard-open="true"] .app-shell.assistant-chat-open nav.bottom-nav {
+    display: none !important;
+  }
+  :root[data-keyboard-open="true"] .app-shell.assistant-chat-open #page-assistant > #assistant-form {
+    margin-bottom: max(8px, env(safe-area-inset-bottom, 0px));
+  }
+  :root[data-keyboard-open="true"] .app-shell.assistant-chat-open #page-assistant > .wallpaper-video-audio-toggle {
+    bottom: 76px;
+  }
+
+  /* Blue edge glow when a transcript bubble touches the composer top edge. */
+  #page-assistant > #assistant-form.message-edge-active {
+    border-color: rgba(56, 189, 248, .92) !important;
+    box-shadow:
+      0 -12px 30px rgba(56, 189, 248, .48),
+      0 0 0 1px rgba(56, 189, 248, .55),
+      0 8px 24px rgba(0, 0, 0, .2) !important;
+  }
+}
+
+/* Blue edge glow for the chat composer dock as well. */
+@media (max-width: 760px), (hover: none) and (pointer: coarse), (max-width: 1000px) and (max-height: 500px) and (orientation: landscape) {
+  #app-shell.chat-open nav.bottom-nav.chat-composer-dock.message-edge-active {
+    border-color: rgba(56, 189, 248, .92) !important;
+    box-shadow:
+      0 -12px 30px rgba(56, 189, 248, .48),
+      0 0 0 1px rgba(56, 189, 248, .55),
+      0 8px 26px rgba(0, 0, 0, .28) !important;
+  }
+}
+
+/* Desktop/tablet: the composer stays in normal flow below the transcript. */
+@media (min-width: 761px) {
+  #page-assistant #assistant-form {
+    flex: 0 0 auto;
+    margin: 0 auto 18px;
+    width: min(820px, calc(100% - 32px));
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 7px 10px;
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    background: var(--surface);
+    box-shadow: 0 5px 24px rgba(0, 0, 0, .18);
+  }
+  #page-assistant #assistant-form[hidden] { display: none !important; }
+  #page-assistant #assistant-form.message-edge-active {
+    border-color: rgba(56, 189, 248, .92) !important;
+    box-shadow: 0 -12px 30px rgba(56, 189, 248, .42), 0 0 0 1px rgba(56, 189, 248, .5) !important;
+  }
+  #page-assistant .composer-input-wrap {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+  #page-assistant #assistant-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 38px;
+    max-height: 136px;
+    padding: 8px 4px;
+    border: 0;
+    outline: 0;
+    resize: none;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  #page-assistant .assistant-plus-button,
+  #page-assistant .assistant-image-button {
+    display: grid;
+    place-items: center;
+    flex: 0 0 36px;
+    width: 36px;
+    height: 38px;
+    padding: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--muted);
+  }
+  #page-assistant .assistant-mic-button,
+  #page-assistant #assistant-send {
+    display: grid;
+    place-items: center;
+    flex: 0 0 42px;
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  #page-assistant .assistant-mic-button[hidden],
+  #page-assistant #assistant-send[hidden] { display: none !important; }
+  #assistant-attachments {
+    position: fixed;
+    left: 50%;
+    bottom: 86px;
+    transform: translateX(-50%);
+    width: min(820px, calc(100% - 32px));
+    z-index: 70;
+  }
+  #assistant-attachments[hidden] { display: none !important; }
+  #page-assistant .message-scroll {
+    padding-bottom: 12px;
+  }
+}
+
+/* Native app shell owns the outermost height; keep any other assistant selector
+   from adding a second status-bar pad above the wallpaper. */
+.app-shell.assistant-chat-open .conversation-header .mobile-back {
+  display: none !important;
+}

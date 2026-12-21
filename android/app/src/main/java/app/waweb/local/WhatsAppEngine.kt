@@ -1198,6 +1198,8 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
         val clean = text.trim().take(32_000)
         val attachments = AssistantAttachments.parse(attachmentsJson)
         aiTasks.execute {
+            try {
+            Log.i("ClawLinkAI", "Assistant request started: requestId=$requestId")
             val settings = app.settings.current()
             if (!settings.aiEnabled) { AppEvents.emit("aiResult", JSONObject().put("requestId", requestId).put("chatId", "").put("kind", "assistant").put("error", "AI is paused globally.")); return@execute }
             val notes = mutableListOf<String>()
@@ -1410,6 +1412,14 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
             val result = if (app.settings.current().aiEnabled) Llm.complete(settings, app.settings.apiKey(), finalMessages, systemPrompt) else LlmResult.Failure("AI was paused before the response completed.", false)
             if (result is LlmResult.Success && app.settings.current().aiEnabled) app.store.addAssistant("assistant", result.text)
             AppEvents.emit("aiResult", aiResultJson(requestId, "", "assistant", result))
+            } catch (error: Exception) {
+                Log.e("ClawLinkAI", "Assistant request failed before completion", error)
+                AppEvents.emit(
+                    "aiResult",
+                    JSONObject().put("requestId", requestId).put("chatId", "").put("kind", "assistant")
+                        .put("error", "Clawlink could not complete that AI request. Check the provider settings and try again."),
+                )
+            }
         }
     }
 

@@ -3,9 +3,22 @@
 
   const bridge = window.ClawLink || null;
   const MOBILE_LAYOUT_QUERY = "(max-width:760px), (hover:none) and (pointer:coarse), (max-width:1000px) and (max-height:500px) and (orientation:landscape)";
-  const isMobileLayout = () => (typeof window.matchMedia === "function" ? window.matchMedia(MOBILE_LAYOUT_QUERY).matches : innerWidth <= 760);
+  // Clawlink is distributed as a native Android app; always use the phone layout in its WebView.
+  const isMobileLayout = () => true;
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+  // The single bottom slot keeps its primary-navigation markup so composer
+  // modes (chat and Assistant) can hand the dock back without losing tabs.
+  const bottomNavTemplate = $(".bottom-nav")?.innerHTML || "";
+
+  function homeAssistantComposer() {
+    const page = $("#page-assistant");
+    const form = $("#assistant-form");
+    const tray = $("#assistant-attachments");
+    if (form && page && form.parentElement !== page) page.appendChild(form);
+    if (tray && page && tray.parentElement !== page && form) page.insertBefore(tray, form);
+    if (form) form.hidden = true;
+  }
   const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   }[char]));
@@ -41,7 +54,7 @@
     radio: '<circle cx="12" cy="12" r="2"/><path d="M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8M2.8 2.8a13 13 0 0 0 0 18.4M21.2 2.8a13 13 0 0 1 0 18.4"/>',
     mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/>',
     sticker: '<circle cx="12" cy="12" r="9"/><path d="M8 14s1.3 2 4 2 4-2 4-2M8.5 9.5h.01M15.5 9.5h.01"/><path d="M15 3.5V9h5.5"/>',
-    camera: '<path d="M4 7h3l1.5-2h7L17 7h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/>', 
+    camera: '<path d="M4 7h3l1.5-2h7L17 7h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
     sliders: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
     cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
@@ -50,6 +63,8 @@
     activity: '<path d="M3 12h4l2.5-7 5 14 2.5-7h4"/>',
     eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
     play: '<circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4Z"/>',
+    "play-solid": '<path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l11-6.8a.8.8 0 0 0 0-1.4l-11-6.8A.8.8 0 0 0 8 5.2Z" fill="currentColor" stroke="none"/>',
+    pause: '<rect x="6.5" y="5" width="4" height="14" rx="1.4" fill="currentColor" stroke="none"/><rect x="13.5" y="5" width="4" height="14" rx="1.4" fill="currentColor" stroke="none"/>',
     monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
     moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z"/>',
@@ -67,11 +82,13 @@
     video: '<rect x="2" y="5" width="14" height="14" rx="2"/><path d="m16 10 6-3v10l-6-3Z"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
     upload: '<path d="M12 16V4m-5 5 5-5 5 5"/><path d="M4 17v3h16v-3"/>',
+    reply: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v4"/>',
   };
 
   const iconSvg = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.info}</svg>`;
   const assistantAudio = { key: [], send: null, reply: null, loop: null, lastKeyAt: 0 };
   const assistantAttachments = [];
+  let pendingAssistantRequest = null;
   function assistantSoundEnabled() { return state.settings.messageSound !== false; }
   function playAssistantSample(kind) {
     if (!assistantSoundEnabled()) return;
@@ -173,7 +190,11 @@
     selectedChatIds: [],
     query: "",
     selectedId: bridge ? null : "maya@c.us",
-    chats: [],
+    // Paint the last known real chat list immediately while native storage refreshes.
+    chats: parseJson(localStorage.getItem("clawlink-chat-list-cache-v1"), []).map(chat => ({
+      ...chat,
+      isChannel: Boolean(chat.isChannel || chat.type === "channel" || String(chat.id || "").endsWith("@newsletter")),
+    })),
     messages: {},
     typing: {},
     typingStartedAt: {},
@@ -194,6 +215,7 @@
     version: "2.0.0",
     preview: !bridge,
     composerDrafts: {},
+    replyTo: null,
     draftLoading: false,
     assistantLoading: false,
     lastFocus: null,
@@ -217,6 +239,13 @@
         ...chat,
         isChannel: Boolean(chat.isChannel || chat.type === "channel" || String(chat.id || "").endsWith("@newsletter")),
       })) : [];
+      // Keep a lightweight copy of real conversations so the next launch can
+      // paint the actual list immediately, then reconcile it with native storage.
+      try {
+        const cache = state.chats.map(({ id, name, isGroup, isChannel, type, lastMessage, timestamp, unread, aiMode, pinned, muted }) =>
+          ({ id, name, isGroup, isChannel, type, lastMessage, timestamp, unread, aiMode, pinned, muted }));
+        localStorage.setItem("clawlink-chat-list-cache-v1", JSON.stringify(cache));
+      } catch (_) {}
       state.settings = data.settings || state.settings;
       state.selectedChatIds = Array.isArray(data.selectedChatIds) ? data.selectedChatIds : [];
       state.connection = data.state || state.connection;
@@ -487,42 +516,133 @@
     if (!$("#page-chats")?.classList.contains("chat-open")) nativeCall("setChatWallpaper", "");
     const list = $("#chat-list");
     if (!list) return;
+    list.classList.remove("is-loading");
+    list.removeAttribute("aria-label");
     renderCustomFilters();
+    const CHAT_BATCH = 60;
+    const viewKey = state.filter + "\u0001" + state.query;
+    if (list._clawViewKey !== viewKey) {
+      list._clawViewKey = viewKey;
+      list._clawRenderLimit = CHAT_BATCH;
+    }
     const chats = filteredChats();
     if (!chats.length) {
+      list._clawRows = new Map();
+      list.dataset.clawRenderKey = "";
       const message = state.query ? "No conversations match that search." : state.chats.length ? "Nothing in this filter right now." : "No conversations yet. Link WhatsApp and your chats will appear here.";
       list.innerHTML = `<div class="empty-list"><span data-icon="chat"></span><b>Quiet in here</b><p>${esc(message)}</p></div>`;
       hydrateIcons(list);
       return;
     }
-    list.innerHTML = chats.map((chat) => {
+    const renderLimit = Math.max(CHAT_BATCH, Number(list._clawRenderLimit) || CHAT_BATCH);
+    const shownChats = chats.length > renderLimit ? chats.slice(0, renderLimit) : chats;
+    // Keyed DOM diff: only changed rows are rebuilt, so incoming messages no
+    // longer re-parse every avatar and row in the whole conversation list.
+    const existing = list._clawRows instanceof Map
+      ? list._clawRows
+      : new Map(Array.from(list.querySelectorAll(":scope > .chat-row")).map(node => [node.dataset.chatId, node]));
+    // First-paint skeleton rows and stale empty/load-more placeholders must
+    // leave as soon as real rows arrive, otherwise they pile up above the list.
+    list.querySelectorAll(":scope > .empty-list, :scope > .chat-skeleton-row, :scope > .chat-load-more-wrap").forEach(node => node.remove());
+    const nextRows = new Map();
+    const fragment = document.createDocumentFragment();
+    for (const chat of shownChats) {
       const last = chat.lastMessage || "No messages yet";
       const time = timeLabel(chat.timestamp);
       const selected = state.selectedId === chat.id;
       const preview = last.length > 72 ? `${last.slice(0, 72)}…` : last;
-      return `<button class="chat-row ${selected ? "selected" : ""} ${chat.unread ? "unread" : ""}" data-chat-id="${esc(chat.id)}" role="listitem" aria-label="Open conversation with ${esc(chat.name)}">
+      const avatarData = chat.avatarData ? String(chat.avatarData) : "";
+      const avatarToken = avatarData ? `${avatarData.length}:${avatarData.slice(0, 40)}:${avatarData.slice(-24)}` : "";
+      const sig = [chat.id, chat.name, last, chat.timestamp, chat.unread, chat.aiMode, chat.pinned ? 1 : 0, chat.muted ? 1 : 0, chat.isGroup ? 1 : 0, selected ? 1 : 0, avatarToken].join("\u0001");
+      let node = existing.get(chat.id);
+      if (!node || node._clawSig !== sig) {
+        const holder = document.createElement("div");
+        holder.innerHTML = `<button class="chat-row ${selected ? "selected" : ""} ${chat.unread ? "unread" : ""}" data-chat-id="${esc(chat.id)}" role="listitem" aria-label="Open conversation with ${esc(chat.name)}">
         ${avatar(chat)}
         <span class="chat-row-main">
           <span class="chat-row-top"><span class="chat-name">${esc(chat.name)}</span><span class="chat-row-tools">${chat.pinned ? `<span class="chat-pinned-mark" title="Pinned" aria-label="Pinned">${iconSvg("pin")}</span>` : ""}${chat.muted ? `<span class="chat-muted-mark" title="Muted">◌</span>` : ""}<span class="chat-time">${esc(time)}</span><span class="chat-row-more" role="button" tabindex="0" data-chat-menu="${esc(chat.id)}" aria-label="More options for ${esc(chat.name)}">${iconSvg("more")}</span></span></span>
           <span class="chat-row-bottom"><span class="chat-preview">${esc(preview)}</span><span class="chat-meta">${chat.aiMode === "ALWAYS" ? `<span class="ai-mini">${iconSvg("sparkles")}AI</span>` : ""}${chat.unread ? `<span class="unread-badge">${chat.unread}</span>` : ""}</span></span>
         </span>
       </button>`;
-    }).join("");
-    hydrateIcons(list);
-    $$(".chat-row", list).forEach((row) => row.addEventListener("click", () => selectChat(row.dataset.chatId)));
-    $$(".chat-row .avatar", list).forEach(node => node.addEventListener("click", event => {
-      event.preventDefault(); event.stopPropagation();
-      const chat = state.chats.find(item => item.id === node.dataset.chatAvatar);
-      openChatAvatarModal(chat);
-    }));
-    $$('[data-chat-menu]', list).forEach((button) => {
-      const open = (event) => { event.preventDefault(); event.stopPropagation(); openChatMenu(button.dataset.chatMenu); };
-      button.addEventListener("click", open);
-      button.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") open(event); });
+        const fresh = holder.firstElementChild;
+        fresh._clawSig = sig;
+        hydrateIcons(fresh);
+        node = fresh;
+      }
+      nextRows.set(chat.id, node);
+      fragment.appendChild(node);
+    }
+    const keepNodes = new Set(nextRows.values());
+    Array.from(list.children).forEach(child => {
+      if (child.classList?.contains("chat-row") && !keepNodes.has(child)) child.remove();
     });
+    list.appendChild(fragment);
+    if (shownChats.length < chats.length) {
+      const remaining = chats.length - shownChats.length;
+      const more = document.createElement("div");
+      more.className = "chat-load-more-wrap";
+      more.innerHTML = `<button type="button" class="chat-load-more" data-chat-load-more>Load more conversations<small>${remaining} more</small></button>`;
+      list.appendChild(more);
+    }
+    list._clawRows = nextRows;
+    list.dataset.clawRenderKey = "keyed";
+    if (list.dataset.clawDelegated !== "true") {
+      list.dataset.clawDelegated = "true";
+      list.addEventListener("click", (event) => {
+        const menuButton = event.target.closest("[data-chat-menu]");
+        if (menuButton) {
+          event.preventDefault(); event.stopPropagation();
+          openChatMenu(menuButton.dataset.chatMenu);
+          return;
+        }
+        const avatarNode = event.target.closest(".chat-row .avatar");
+        if (avatarNode) {
+          event.preventDefault(); event.stopPropagation();
+          const chat = state.chats.find(item => item.id === avatarNode.dataset.chatAvatar);
+          openChatAvatarModal(chat);
+          return;
+        }
+        const row = event.target.closest(".chat-row");
+        if (row) selectChat(row.dataset.chatId);
+      });
+      list.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        const menuButton = event.target.closest("[data-chat-menu]");
+        if (!menuButton) return;
+        event.preventDefault(); event.stopPropagation();
+        openChatMenu(menuButton.dataset.chatMenu);
+      });
+      list.addEventListener("click", (event) => {
+        const more = event.target.closest("[data-chat-load-more]");
+        if (!more) return;
+        event.preventDefault(); event.stopPropagation();
+        list._clawRenderLimit = (Number(list._clawRenderLimit) || 60) + 60;
+        renderChats();
+      });
+      list.addEventListener("scroll", () => {
+        if (list._clawScrollRaf) return;
+        list._clawScrollRaf = requestAnimationFrame(() => {
+          list._clawScrollRaf = 0;
+          if (list.scrollTop + list.clientHeight < list.scrollHeight - 280) return;
+          const total = filteredChats().length;
+          const current = Number(list._clawRenderLimit) || 60;
+          if (current >= total) return;
+          list._clawRenderLimit = current + 60;
+          renderChats();
+        });
+      }, { passive: true });
+    }
     $$(".connection-pill").forEach((pill) => hydrateIcons(pill));
-    $("#home-search-fab")?.addEventListener("click", openConversationSearch);
-    $("#home-add-contact-fab")?.addEventListener("click", openAddContact);
+    const searchFab = $("#home-search-fab");
+    const addFab = $("#home-add-contact-fab");
+    if (searchFab && searchFab.dataset.clawBound !== "true") {
+      searchFab.dataset.clawBound = "true";
+      searchFab.addEventListener("click", openConversationSearch);
+    }
+    if (addFab && addFab.dataset.clawBound !== "true") {
+      addFab.dataset.clawBound = "true";
+      addFab.addEventListener("click", openAddContact);
+    }
   }
 
   function openAddContact() {
@@ -601,6 +721,7 @@
 
   function selectChat(chatId) {
     stopAssistantTypingSound();
+    clearReplyTarget();
     state.selectedId = chatId;
     const page = $("#page-chats");
     page.classList.add("chat-open");
@@ -612,6 +733,21 @@
       const scroll = $("#message-scroll");
       if (scroll) scroll.scrollTop = scroll.scrollHeight;
     });
+  }
+
+  const autoAudioRequested = new Set();
+  function autoDownloadPendingAudio(chatId) {
+    if (!bridge || !chatId) return;
+    const list = state.messages[chatId] || [];
+    for (const message of list) {
+      if (!message || (message.type !== "ptt" && message.type !== "audio")) continue;
+      if (!message.id || safeInlineMediaUrl(message.mediaUrl)) continue;
+      const key = chatId + "|" + message.id;
+      if (autoAudioRequested.has(key)) continue;
+      autoAudioRequested.add(key);
+      const requested = nativeCall("downloadMedia", chatId, message.id);
+      if (!(requested === true || requested === "true")) autoAudioRequested.delete(key);
+    }
   }
 
   function loadMessages(chatId) {
@@ -632,47 +768,410 @@
     return /^(https:\/\/appassets\.androidplatform\.net\/media\/|https:\/\/(?:pps|mmg)\.whatsapp\.net\/|blob:|data:(?:image|audio|video)\/)/i.test(value) ? value : "";
   }
 
+  const MEDIA_MESSAGE_LABELS = { image: "Photo", video: "Video", ptt: "Voice message", audio: "Audio", document: "Document", sticker: "Sticker" };
+  // WhatsApp emits many internal protocol/notification message types (gp2,
+  // protocol, e2e_notification, notification_template, album, revoked…). They
+  // have no user-visible content and used to render as a bare "File" card.
+  const SYSTEM_MESSAGE_TYPES = new Set([
+    "gp2", "protocol", "e2e_notification", "notification_template", "notification",
+    "message_history_notice", "group-history", "album", "ciphertext", "revoked",
+    "unknown", "poll_creation", "poll_result_snapshot", "rich_response", "call_log",
+    "ciphertext_v2", "sender_key_distribution", "payment", "product", "order",
+    "buttons_response", "template_button_reply", "scheduled_call", "call",
+  ]);
+  function isRenderableMessage(message) {
+    if (!message) return false;
+    const type = String(message.type || "chat");
+    if (SYSTEM_MESSAGE_TYPES.has(type)) return false;
+    if (type === "chat") return Boolean(String(message.body || "").trim());
+    if (MEDIA_MESSAGE_LABELS[type] || type === "location" || type === "vcard") return true;
+    // Unknown type: only show it when it carries real text.
+    return Boolean(String(message.body || "").trim());
+  }
+
   function messageMedia(message, chatId) {
     if (!message.type || message.type === "chat") return "";
     const mediaUrl = safeInlineMediaUrl(message.mediaUrl);
-    const labels = { image: "Photo", video: "Video", ptt: "Voice message", audio: "Audio", document: "Document", sticker: "Sticker" };
+    const labels = MEDIA_MESSAGE_LABELS;
     const icons = { image: "image", video: "video", ptt: "mic", audio: "mic", document: "file", sticker: "image" };
-    const name = esc(message.filename || message.mediaDesc || labels[message.type] || "File");
+    const name = esc(message.filename || message.mediaDesc || labels[message.type] || "Attachment");
     const localMedia = mediaUrl.startsWith("https://appassets.androidplatform.net/media/");
     const supportedMedia = ["image", "video", "ptt", "audio", "document", "sticker"].includes(message.type);
     const mediaAttrs = ' data-media-kind="' + esc(message.type) + '" data-media-url="' + esc(mediaUrl) + '" data-media-name="' + name + '" data-media-local="' + (localMedia ? "true" : "false") + '" data-media-chat-id="' + esc(chatId || message.chatId || "") + '" data-media-message-id="' + esc(message.id || "") + '"';
-    const download = localMedia ? '<button class="message-media-save" type="button" data-save-media-url="' + esc(mediaUrl) + '" data-save-media-name="' + name + '">Save file</button>' : "";
+    const download = localMedia ? '<button class="message-media-save" type="button" data-save-media-url="' + esc(mediaUrl) + '" data-save-media-name="' + name + '" aria-label="Save ' + name + '">Save file</button>' : "";
     const autoCachedMedia = ["image", "document", "ptt", "audio", "sticker"].includes(message.type);
-    const fetchButton = !localMedia && supportedMedia && !autoCachedMedia && !["image", "document"].includes(message.type) && message.id ? '<button class="message-media-save" type="button" data-download-chat-id="' + esc(chatId || message.chatId || "") + '" data-download-message-id="' + esc(message.id) + '">Download file</button>' : "";
+    const autoAudio = message.type === "ptt" || message.type === "audio";
+    const fetchButton = !localMedia && supportedMedia && message.id && !autoAudio ? '<button class="message-media-save" type="button" data-download-chat-id="' + esc(chatId || message.chatId || "") + '" data-download-message-id="' + esc(message.id) + '">Download now</button>' : "";
     const image = '<button type="button" class="message-media-image"' + mediaAttrs + ' aria-label="View ' + labels[message.type] + '"><img src="' + esc(mediaUrl) + '" alt="' + name + '" loading="lazy" draggable="false"></button>';
     if (mediaUrl && message.type === "sticker") return '<div class="message-sticker-wrap">' + image + '</div>';
-    if (mediaUrl && message.type === "image") return '<div class="message-media-wrap">' + image + '</div>';
-    if (mediaUrl && message.type === "video") return '<div class="message-media-wrap"><video class="message-media-player" controls playsinline preload="metadata" src="' + esc(mediaUrl) + '"></video>' + download + fetchButton + '</div>';
-    if (mediaUrl && ["ptt", "audio"].includes(message.type)) return '<div class="message-media-wrap audio-message-wrap"><audio class="message-media-player message-audio-player" controls preload="auto" src="' + esc(mediaUrl) + '"></audio></div>';
+    if (mediaUrl && message.type === "image") return '<div class="message-media-wrap image-message-wrap">' + image + '</div>';
+    if (mediaUrl && message.type === "video") return '<div class="message-media-wrap video-message-wrap"><video class="message-media-player" controls playsinline preload="metadata" src="' + esc(mediaUrl) + '"></video>' + download + fetchButton + '</div>';
+    if (mediaUrl && ["ptt", "audio"].includes(message.type)) return audioMessageHtml(message, mediaUrl);
     if (message.type === "document") {
       const ext = String(message.filename || "").split(".").pop().slice(0, 5).toUpperCase() || "FILE";
       const action = localMedia ? ' data-open-media="' + esc(mediaUrl) + '"' : "";
       const tag = localMedia ? "button" : "div";
       const attrs = localMedia ? ' type="button"' : "";
-      return '<div class="message-media-wrap"><' + tag + ' class="message-document-card"' + attrs + action + '><span class="document-art"><b>' + esc(ext) + '</b>' + iconSvg("file") + '</span><span class="document-info"><strong>' + name + '</strong><small>' + esc(ext + " document") + '</small></span><span class="document-open">' + iconSvg(localMedia ? "external-link" : "download") + '</span></' + tag + '></div>';
+      return '<div class="message-media-wrap"><' + tag + ' class="message-document-card"' + attrs + action + '><span class="document-art"><b>' + esc(ext) + '</b>' + iconSvg("file") + '</span><span class="document-info"><strong>' + name + '</strong><small>' + esc(ext + " document") + '</small></span><span class="document-open">' + iconSvg(localMedia ? "external" : "download") + '</span></' + tag + '>' + download + fetchButton + '</div>';
     }
-    if (supportedMedia && message.id) return '<div class="message-media-wrap"><span class="media-placeholder">' + iconSvg(icons[message.type] || "file") + name + (autoCachedMedia ? ' · Preparing automatically' : '') + '</span>' + fetchButton + '</div>';
-    return '<span class="media-placeholder">' + iconSvg(icons[message.type] || "file") + name + '</span>';
+    if (supportedMedia && message.id) return '<div class="message-media-wrap"><span class="media-placeholder">' + iconSvg(icons[message.type] || "file") + '<span>' + name + (autoAudio ? ' · Downloading automatically…' : autoCachedMedia ? ' · Not downloaded yet' : '') + '</span></span>' + fetchButton + '</div>';
+    return '<span class="media-placeholder">' + iconSvg(icons[message.type] || "file") + '<span>' + name + '</span></span>';
+  }
+
+  const AUDIO_WAVE_BARS = 44;
+  const audioWaveformCache = new Map();
+  const audioControllers = new WeakMap();
+  let activeAudioController = null;
+  let sharedAudioContext = null;
+
+  function formatAudioTime(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+    const total = Math.floor(seconds + 0.0001);
+    const minutes = Math.floor(total / 60);
+    const secs = total % 60;
+    return minutes + ":" + String(secs).padStart(2, "0");
+  }
+
+  function audioSeedNumber(seed) {
+    let hash = 2166136261 >>> 0;
+    const text = String(seed || "clawlink");
+    for (let i = 0; i < text.length; i++) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 16777619) >>> 0;
+    }
+    return hash >>> 0;
+  }
+
+  function syntheticAudioPeaks(seed, count = AUDIO_WAVE_BARS) {
+    let hash = audioSeedNumber(seed);
+    const phase = (audioSeedNumber("phase:" + seed) % 628) / 100;
+    const peaks = [];
+    let smooth = 0.5;
+    for (let i = 0; i < count; i++) {
+      hash = Math.imul(hash ^ (hash >>> 15), 2246822519) >>> 0;
+      hash = Math.imul(hash ^ (hash >>> 13), 3266489917) >>> 0;
+      hash ^= hash >>> 16;
+      const noise = (hash >>> 0) / 4294967295;
+      smooth = smooth * 0.42 + noise * 0.58;
+      const envelope = 0.58 + 0.42 * Math.abs(Math.sin((i / Math.max(1, count - 1)) * Math.PI * 2.3 + phase));
+      peaks.push(Math.max(0.14, Math.min(1, (0.28 + smooth * 0.72) * envelope)));
+    }
+    return peaks;
+  }
+
+  function audioBarsMarkup(peaks) {
+    return peaks.map(value => {
+      const capped = Math.max(0.08, Math.min(1, Number(value) || 0.35));
+      return '<i style="--h:' + Math.round(5 + capped * 25) + 'px"></i>';
+    }).join("");
+  }
+
+  function audioMessageHtml(message, mediaUrl) {
+    const isVoice = message.type === "ptt";
+    const rawTitle = isVoice ? "Voice message" : String(message.filename || message.mediaDesc || "Audio file");
+    const title = rawTitle.length > 42 ? rawTitle.slice(0, 39) + "…" : rawTitle;
+    const peaks = syntheticAudioPeaks((message.id || "") + "|" + (message.filename || "") + "|" + mediaUrl);
+    const bars = audioBarsMarkup(peaks);
+    return `<div class="message-media-wrap audio-message-wrap">
+      <div class="audio-player${isVoice ? " is-voice" : ""}" data-audio-player data-audio-url="${esc(mediaUrl)}" data-audio-name="${esc(rawTitle)}" data-audio-kind="${isVoice ? "ptt" : "audio"}">
+        <button type="button" class="audio-play" data-audio-toggle aria-label="Play ${esc(rawTitle)}">${iconSvg("play-solid")}</button>
+        <div class="audio-body">
+          <div class="audio-head"><span class="audio-label">${iconSvg(isVoice ? "mic" : "volume")}<span class="audio-label-text">${esc(title)}</span></span><span class="audio-time"><span data-audio-current>0:00</span><span class="audio-slash">/</span><span data-audio-duration>--:--</span></span></div>
+          <div class="audio-wave" data-audio-wave role="slider" tabindex="0" aria-label="Seek ${esc(rawTitle)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div class="audio-wave-layer audio-wave-rest" aria-hidden="true">${bars}</div>
+            <div class="audio-wave-layer audio-wave-played" aria-hidden="true">${bars}</div>
+          </div>
+          <div class="audio-foot"><span class="audio-state" data-audio-state>Tap to play</span><button type="button" class="audio-speed" data-audio-speed aria-label="Playback speed, 1 times">1×</button></div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function applyAudioPeaks(player, peaks) {
+    if (!player || !Array.isArray(peaks)) return;
+    player.querySelectorAll(".audio-wave-layer").forEach(layer => {
+      const bars = layer.children;
+      for (let i = 0; i < bars.length; i++) {
+        const value = Math.max(0.08, Math.min(1, Number(peaks[i] ?? 0.35)));
+        bars[i].style.setProperty("--h", Math.round(5 + value * 25) + "px");
+      }
+    });
+  }
+
+  function computeAudioPeaks(buffer, count = AUDIO_WAVE_BARS) {
+    const channels = Math.min(2, buffer.numberOfChannels || 1);
+    const length = buffer.length || 0;
+    if (!length) return [];
+    const block = Math.max(1, Math.floor(length / count));
+    const data = [];
+    for (let c = 0; c < channels; c++) data.push(buffer.getChannelData(c));
+    const raw = [];
+    let maxValue = 0;
+    for (let b = 0; b < count; b++) {
+      const start = b * block;
+      const end = Math.min(length, start + block);
+      const step = Math.max(1, Math.floor((end - start) / 220));
+      let energy = 0, peak = 0, samples = 0;
+      for (let c = 0; c < channels; c++) {
+        const channel = data[c];
+        for (let i = start; i < end; i += step) {
+          const value = channel[i] || 0;
+          energy += value * value;
+          samples++;
+          const amplitude = Math.abs(value);
+          if (amplitude > peak) peak = amplitude;
+        }
+      }
+      const rms = Math.sqrt(energy / Math.max(1, samples));
+      const value = Math.pow(Math.max(rms * 1.85, peak * 0.72), 0.72);
+      raw.push(value);
+      if (value > maxValue) maxValue = value;
+    }
+    const scale = maxValue > 0 ? 1 / maxValue : 1;
+    return raw.map(value => 0.12 + Math.min(1, value * scale) * 0.88);
+  }
+
+  function decodeAudioBytes(ctx, bytes) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const ok = value => { if (!settled) { settled = true; resolve(value); } };
+      const fail = error => { if (!settled) { settled = true; reject(error); } };
+      try {
+        const maybe = ctx.decodeAudioData(bytes.slice(0), ok, fail);
+        if (maybe && typeof maybe.then === "function") maybe.then(ok, fail);
+      } catch (error) { fail(error); }
+    });
+  }
+
+  function cancelAudioFrame(c) {
+    if (c?.raf) cancelAnimationFrame(c.raf);
+    if (c) c.raf = 0;
+  }
+
+  function updateAudioUi(c) {
+    if (!c) return;
+    const audio = c.audio;
+    const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : c.duration;
+    const pendingPreview = !c.dragging && c.pendingSeekRatio != null;
+    const current = c.dragging ? c.dragRatio * (duration || 0)
+      : pendingPreview ? c.pendingSeekRatio * (duration || 0)
+      : (Number.isFinite(audio.currentTime) ? audio.currentTime : 0);
+    const ratio = c.dragging ? c.dragRatio
+      : pendingPreview ? c.pendingSeekRatio
+      : (duration > 0 ? Math.min(1, Math.max(0, current / duration)) : 0);
+    c.player.style.setProperty("--audio-progress", (ratio * 100).toFixed(2) + "%");
+    if (c.currentEl) c.currentEl.textContent = formatAudioTime(current);
+    if (c.durationEl) c.durationEl.textContent = duration > 0 ? formatAudioTime(duration) : "--:--";
+    if (c.wave) {
+      c.wave.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
+      c.wave.setAttribute("aria-valuetext", formatAudioTime(current) + (duration > 0 ? " of " + formatAudioTime(duration) : ""));
+    }
+  }
+
+  function startAudioFrame(c) {
+    cancelAudioFrame(c);
+    const tick = () => {
+      if (!c.player.isConnected) {
+        try { c.audio.pause(); } catch (_) {}
+        return;
+      }
+      if (!c.dragging) updateAudioUi(c);
+      if (!c.audio.paused && !c.audio.ended) c.raf = requestAnimationFrame(tick);
+      else c.raf = 0;
+    };
+    c.raf = requestAnimationFrame(tick);
+  }
+
+  function applyPendingAudioSeek(c) {
+    if (!c || c.pendingSeekRatio == null) return false;
+    const duration = Number.isFinite(c.audio.duration) && c.audio.duration > 0 ? c.audio.duration : c.duration;
+    if (!(duration > 0)) return false;
+    const target = c.pendingSeekRatio * duration;
+    try { c.audio.currentTime = target; } catch (_) {}
+    const actual = Number.isFinite(c.audio.currentTime) ? c.audio.currentTime : 0;
+    const tolerance = Math.max(0.35, duration * 0.02);
+    if (Math.abs(actual - target) <= tolerance) {
+      c.pendingSeekRatio = null;
+      return true;
+    }
+    return false;
+  }
+
+  function seekAudioTo(c, ratio) {
+    if (!c) return;
+    c.dragging = false;
+    c.pendingSeekRatio = Math.min(1, Math.max(0, Number(ratio) || 0));
+    const applied = applyPendingAudioSeek(c);
+    if (!applied && c.pendingSeekRatio != null) {
+      // Ended media can reset an immediate seek to zero and unload its data.
+      // Reload and reapply the position once media data is available.
+      try { c.audio.load(); } catch (_) {}
+      if (c.stateEl && !c.player.classList.contains("is-error")) c.stateEl.textContent = "Seeking…";
+    }
+    updateAudioUi(c);
+  }
+
+  function ensureAudioController(player) {
+    let c = audioControllers.get(player);
+    if (c) return c;
+    const url = player.dataset.audioUrl || "";
+    if (!url) return null;
+    const audio = new Audio();
+    audio.preload = "metadata";
+    audio.src = url;
+    const name = player.dataset.audioName || "audio";
+    c = {
+      player, audio, url, name, duration: 0, dragging: false,
+      dragRatio: 0, pendingSeekRatio: null, raf: 0, speedIndex: 0, analyzed: false,
+      wave: player.querySelector("[data-audio-wave]"),
+      currentEl: player.querySelector("[data-audio-current]"),
+      durationEl: player.querySelector("[data-audio-duration]"),
+      stateEl: player.querySelector("[data-audio-state]"),
+      playBtn: player.querySelector("[data-audio-toggle]"),
+      speedBtn: player.querySelector("[data-audio-speed]"),
+    };
+    audioControllers.set(player, c);
+    const setPlayUi = playing => {
+      player.classList.toggle("is-playing", playing);
+      if (c.playBtn) {
+        c.playBtn.innerHTML = iconSvg(playing ? "pause" : "play-solid");
+        c.playBtn.setAttribute("aria-label", (playing ? "Pause " : "Play ") + name);
+      }
+    };
+    const syncDuration = () => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) c.duration = audio.duration;
+      applyPendingAudioSeek(c);
+      updateAudioUi(c);
+    };
+    audio.addEventListener("loadedmetadata", syncDuration);
+    audio.addEventListener("durationchange", syncDuration);
+    audio.addEventListener("loadeddata", () => {
+      const solved = applyPendingAudioSeek(c);
+      if (solved && c.stateEl && !player.classList.contains("is-error") && audio.paused) {
+        c.stateEl.textContent = c.pendingSeekRatio == null && audio.currentTime > 0 ? "Paused" : "Tap to play";
+      }
+      updateAudioUi(c);
+    });
+    audio.addEventListener("timeupdate", () => { if (!c.dragging) updateAudioUi(c); });
+    audio.addEventListener("play", () => {
+      player.classList.remove("is-error");
+      setPlayUi(true);
+      if (c.stateEl) c.stateEl.textContent = "Playing";
+      startAudioFrame(c);
+    });
+    audio.addEventListener("pause", () => {
+      setPlayUi(false);
+      cancelAudioFrame(c);
+      if (!audio.ended && c.stateEl && !player.classList.contains("is-error")) {
+        c.stateEl.textContent = audio.currentTime > 0 ? "Paused" : "Tap to play";
+      }
+      updateAudioUi(c);
+    });
+    audio.addEventListener("ended", () => {
+      setPlayUi(false);
+      cancelAudioFrame(c);
+      if (c.stateEl) c.stateEl.textContent = "Finished";
+      updateAudioUi(c);
+    });
+    audio.addEventListener("error", () => {
+      setPlayUi(false);
+      cancelAudioFrame(c);
+      player.classList.add("is-error");
+      if (c.stateEl) c.stateEl.textContent = "Audio unavailable";
+    });
+    audio.addEventListener("ratechange", () => {
+      if (c.speedBtn) c.speedBtn.textContent = (Number(audio.playbackRate) || 1) + "×";
+    });
+    return c;
+  }
+
+  async function analyzeAudioPlayer(c) {
+    if (!c || c.analyzed) return;
+    c.analyzed = true;
+    const cached = audioWaveformCache.get(c.url);
+    if (cached) { applyAudioPeaks(c.player, cached); return; }
+    try {
+      const response = await fetch(c.url, { credentials: "omit" });
+      if (!response.ok) return;
+      const bytes = await response.arrayBuffer();
+      if (!bytes || bytes.byteLength > 18 * 1024 * 1024) return;
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!sharedAudioContext) sharedAudioContext = new AudioCtx();
+      const decoded = await decodeAudioBytes(sharedAudioContext, bytes);
+      if (!decoded || !decoded.length) return;
+      const peaks = computeAudioPeaks(decoded);
+      if (!peaks.length) return;
+      audioWaveformCache.set(c.url, peaks);
+      applyAudioPeaks(c.player, peaks);
+      if (!c.duration && decoded.duration) c.duration = decoded.duration;
+      updateAudioUi(c);
+    } catch (_) {}
+  }
+
+  function toggleAudioPlayer(player) {
+    const c = ensureAudioController(player);
+    if (!c) return;
+    if (c.audio.paused) {
+      if (activeAudioController && activeAudioController !== c) {
+        try { activeAudioController.audio.pause(); } catch (_) {}
+      }
+      activeAudioController = c;
+      analyzeAudioPlayer(c);
+      const playback = c.audio.play();
+      if (playback && typeof playback.catch === "function") playback.catch(() => {
+        player.classList.add("is-error");
+        if (c.stateEl) c.stateEl.textContent = "Audio unavailable";
+        if (c.playBtn) c.playBtn.innerHTML = iconSvg("play-solid");
+        toast("This audio could not be played.", "error");
+      });
+    } else {
+      c.audio.pause();
+    }
+  }
+
+  function cycleAudioSpeed(player) {
+    const c = ensureAudioController(player);
+    if (!c) return;
+    const rates = [1, 1.5, 2];
+    c.speedIndex = (c.speedIndex + 1) % rates.length;
+    const rate = rates[c.speedIndex];
+    c.audio.playbackRate = rate;
+    if (c.speedBtn) {
+      c.speedBtn.textContent = rate + "×";
+      c.speedBtn.setAttribute("aria-label", "Playback speed, " + rate + " times");
+    }
+  }
+
+  function pauseDetachedAudio() {
+    if (activeAudioController && !activeAudioController.player.isConnected) {
+      try { activeAudioController.audio.pause(); } catch (_) {}
+      activeAudioController = null;
+    }
   }
 
   function showMessageMediaPreview(item) {
     const url = safeInlineMediaUrl(item.dataset.mediaUrl || "");
     if (!url) return;
     const isImage = (item.dataset.mediaKind || "image") === "image";
+    const local = item.dataset.mediaLocal === "true";
+    const mediaName = item.dataset.mediaName || "Photo";
+    const isSticker = item.dataset.mediaKind === "sticker";
     openModal(`<div class="media-preview-dialog">
-      <button class="icon-button media-preview-close" data-modal-close aria-label="Close preview">${iconSvg("x")}</button>
-      <div class="media-preview-tools">
+      <header class="media-preview-topbar">
+        <button class="icon-button media-preview-close" data-modal-close aria-label="Close preview">${iconSvg("x")}</button>
+        <div class="media-preview-title"><b>${esc(mediaName)}</b><small>${isImage ? "Photo" : "Media"}</small></div>
+        <div class="media-preview-actions">
+          ${local ? '<button type="button" class="media-edit-button" id="media-preview-save">' + iconSvg("download") + '<span>Save</span></button>' : ''}
+          ${isImage && !isSticker ? '<button type="button" class="media-edit-button" id="media-edit-open">' + iconSvg("edit") + '<span>Edit</span></button>' : ''}
+        </div>
+      </header>
+      <div class="media-zoom-viewport" id="media-zoom-viewport"><img id="media-zoom-image" src="${esc(url)}" alt="${esc(mediaName)}" draggable="false" /></div>
+      <div class="media-preview-zoombar" role="group" aria-label="Zoom controls">
         <button type="button" class="icon-button" data-zoom-out aria-label="Zoom out">−</button>
         <button type="button" class="icon-button" data-zoom-reset aria-label="Reset zoom">100%</button>
         <button type="button" class="icon-button" data-zoom-in aria-label="Zoom in">+</button>
-        ${isImage ? '<button type="button" class="media-edit-button" id="media-edit-open">' + iconSvg("edit") + '<span>Edit</span></button>' : ''}
       </div>
-      <div class="media-zoom-viewport" id="media-zoom-viewport"><img id="media-zoom-image" src="${esc(url)}" alt="${esc(item.dataset.mediaName || "Photo")}" draggable="false" /></div>
     </div>`);
     $("#modal-root .modal-backdrop")?.classList.add("media-preview-backdrop");
     $("#modal-root .modal")?.classList.add("media-preview-shell");
@@ -708,6 +1207,19 @@
     });
     const releasePointer = event => { pointers.delete(event.pointerId); if (pointers.size < 2) pinchStart=null; if (!pointers.size) dragStart=null; };
     viewport?.addEventListener("pointerup",releasePointer); viewport?.addEventListener("pointercancel",releasePointer);
+    $("#media-preview-save")?.addEventListener("click", (event) => {
+      const button = event.currentTarget;
+      if (button.disabled) return;
+      button.disabled = true;
+      const saved = nativeCall("saveMedia", url, mediaName || "ClawLink-media");
+      if (saved === true || saved === "true") {
+        button.querySelector("span").textContent = "Saved";
+        toast("Attachment saved to Downloads/ClawLink.");
+      } else {
+        button.disabled = false;
+        toast("Could not save this attachment.", "error");
+      }
+    });
     $("#media-edit-open")?.addEventListener("click", () => openImageEditor(item));
   }
 
@@ -774,15 +1286,45 @@
     const name = item.dataset.mediaName || (kind === "sticker" ? "Sticker" : "Photo");
     const chatId = item.dataset.mediaChatId || "";
     const messageId = item.dataset.mediaMessageId || "";
+    const defaultStickerName = (() => {
+      const base = String(name || "").replace(/\.[a-z0-9]{2,5}$/i, "").trim();
+      return /^(sticker|photo|image|attachment)$/i.test(base) ? "" : base;
+    })();
     const actions = [];
-    if (kind === "sticker" && local) actions.push(`<button id="media-hold-save-sticker">${iconSvg("sticker")}<span><b>Save sticker</b><small>Add to your sticker library</small></span></button>`);
+    if (kind === "sticker" && local) {
+      actions.push(`<button id="media-hold-save-sticker">${iconSvg("sticker")}<span><b>Save sticker</b><small>Name it and save to your sticker library</small></span></button>`);
+      actions.push(`<button id="media-hold-favourite-sticker"><span class="media-hold-star" aria-hidden="true">★</span><span><b>Add to favourites</b><small>Pin it to the Favourites section</small></span></button>`);
+    }
     if (local) actions.push(`<button id="media-hold-save-file">${iconSvg("download")}<span><b>Save to device</b><small>Keep a copy in Downloads</small></span></button>`);
     else if (messageId && !["image", "document"].includes(kind)) actions.push(`<button id="media-hold-download">${iconSvg("download")}<span><b>Download ${kind === "sticker" ? "sticker" : kind}</b><small>Load this media into ClawLink</small></span></button>`);
-    if (!actions.length) return;
+    if (!actions.length) return false;
     openModal(`<div class="modal-header"><div><h2>${kind === "sticker" ? "Sticker options" : "Image options"}</h2><p>${esc(name)}</p></div><button class="icon-button" data-modal-close aria-label="Close">${iconSvg("x")}</button></div><div class="overflow-menu-list media-hold-actions">${actions.join("")}</div>`);
     $("#media-hold-save-sticker")?.addEventListener("click", async () => {
-      closeModal();
-      try { await saveIncomingSticker(url, name); } catch (error) { toast(error.message || "Could not save this sticker.", "error"); }
+      const chosen = await promptStickerName({
+        title: "Save sticker",
+        confirmLabel: "Save",
+        defaultName: defaultStickerName,
+        hint: "Give this sticker a name so you can search for it in your sticker library.",
+      });
+      if (!chosen) return;
+      try { await saveIncomingSticker(url, chosen); } catch (error) { toast(error.message || "Could not save this sticker.", "error"); }
+    });
+    $("#media-hold-favourite-sticker")?.addEventListener("click", async () => {
+      const chosen = await promptStickerName({
+        title: "Add to favourites",
+        confirmLabel: "Add to favourites",
+        defaultName: defaultStickerName,
+        hint: "Name this sticker. It will be saved to your library and shown first in Favourites.",
+      });
+      if (!chosen) return;
+      try {
+        const id = await saveIncomingSticker(url, chosen);
+        if (id && !favoriteStickerIds.includes(id)) {
+          favoriteStickerIds = [id, ...favoriteStickerIds];
+          localStorage.setItem("clawlink-favorite-stickers", JSON.stringify(favoriteStickerIds));
+        }
+        toast("Sticker added to favourites.");
+      } catch (error) { toast(error.message || "Could not add this sticker to favourites.", "error"); }
     });
     $("#media-hold-save-file")?.addEventListener("click", () => {
       const result = nativeCall("saveMedia", url, name || "ClawLink-media");
@@ -794,6 +1336,7 @@
       closeModal();
       if (!(result === true || result === "true")) toast("This media is not available to download.", "error");
     });
+    return true;
   }
 
   function senderAvatarUrl(value) {
@@ -845,199 +1388,198 @@
     return output + esc(text.slice(last));
   }
 
+  function messageRowHtml(message, chat, lastDayRef) {
+    const day = dayLabel(message.timestamp);
+    const divider = day !== lastDayRef.day ? `<div class="day-divider"><span>${esc(day)}</span></div>` : "";
+    lastDayRef.day = day;
+    const own = Boolean(message.fromMe);
+    const media = messageMedia(message, chat.id);
+    const emojiBody = String(message.body || "").trim();
+    const emojiOnly = !media && Boolean(emojiBody) && EMOJI_ONLY_SET.has(emojiBody);
+    const hasText = Boolean(String(message.body || "").trim());
+    const isVisualMedia = media && (message.type === "image" || message.type === "video");
+    const isAudioMedia = media && (message.type === "ptt" || message.type === "audio");
+    const bubbleClasses = ["message-bubble"];
+    if (emojiOnly) bubbleClasses.push("emoji-only-bubble");
+    if (message.type === "sticker") bubbleClasses.push("sticker-bubble");
+    if (media && message.type !== "sticker") {
+      bubbleClasses.push("has-media");
+      if (!hasText) bubbleClasses.push("media-only");
+      if (isVisualMedia) bubbleClasses.push("media-visual");
+      if (isAudioMedia) bubbleClasses.push("media-audio");
+      if (message.type === "document") bubbleClasses.push("media-document");
+    }
+    const bubbleClass = bubbleClasses.join(" ");
+    const body = media + (message.body ? `<div class="message-text${emojiOnly ? " emoji-only-text" : ""}">${emojiOnly ? esc(emojiBody) : renderLinkedMessageText(message.body)}</div>` : "");
+    const typedDuration = !own ? state.typingDurationByMessage[message.id] : 0;
+    const typedLabel = typedDuration ? `<span class="message-duration" title="Observed WhatsApp typing duration">typed for ${esc(formatTypingDuration(typedDuration))}</span>` : "";
+    const receiptStatus = String(message.status || "sent").toLowerCase();
+    const receipt = !own || message.pending ? "" : receiptStatus === "read"
+      ? `<span class="message-status is-read" role="img" aria-label="Read" title="Read"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 12 4 4L16 6"/><path d="m11 14 2 2L23 6"/></svg></span>`
+      : receiptStatus === "delivered"
+        ? `<span class="message-status is-delivered" role="img" aria-label="Delivered" title="Delivered"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 12 4 4L16 6"/><path d="m11 14 2 2L23 6"/></svg></span>`
+        : `<span class="message-status is-sent" role="img" aria-label="Sent" title="Sent"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></span>`;
+    const meta = `<div class="message-meta"><span>${message.pending ? "Sending…" : esc(fullTime(message.timestamp))}</span>${typedLabel}${receipt}</div>`;
+    const reactionChip = message.reaction ? `<span class="message-reaction-chip" aria-label="Reaction ${esc(message.reaction)}">${esc(message.reaction)}</span>` : "";
+    const msgIdAttr = ` data-message-id="${esc(message.id || "")}" data-chat-id="${esc(chat.id || "")}"`;
+    const quoteHtml = message.quotedId || message.quotedBody ? `<div class="message-quote"><b>${esc(message.quotedSender || "Replied message")}</b><span>${esc(String(message.quotedBody || "").slice(0, 180))}</span></div>` : "";
+    if (chat.isGroup && !chat.isChannel && chat.type !== "channel" && !String(chat.id || "").endsWith("@newsletter") && !own) {
+      const senderName = String(message.sender || message.senderPhone || "Group participant");
+      const avatarUrl = senderAvatarUrl(message.senderAvatar);
+      const phoneTitle = message.senderPhone && message.senderPhone !== senderName ? ` title="${esc(message.senderPhone)}"` : "";
+      const avatarHtml = `<span class="message-sender-avatar" aria-hidden="true"><img class="sender-avatar-placeholder" src="${esc(defaultAvatarSource("group"))}" alt="" loading="lazy" decoding="async"><img class="sender-avatar-photo" src="${esc(avatarUrl || defaultAvatarSource("group"))}" alt="" loading="lazy" decoding="async" onerror="this.remove()"></span>`;
+      return `${divider}<div class="message-row group-incoming"${msgIdAttr}><span class="swipe-reply-indicator" aria-hidden="true">${iconSvg("reply")}</span>${avatarHtml}<div class="message-stack"><div class="message-sender"${phoneTitle}>${esc(senderName)}</div><div class="${bubbleClass}">${quoteHtml}${body}${meta}${reactionChip}</div></div></div>`;
+    }
+    return `${divider}<div class="message-row ${own ? "own" : ""}"${msgIdAttr}><span class="swipe-reply-indicator" aria-hidden="true">${iconSvg("reply")}</span><div class="${bubbleClass}">${quoteHtml}${body}${meta}${reactionChip}</div></div>`;
+  }
+
   function renderMessages(chat) {
-    const messages = state.messages[chat.id];
-    if (!messages) return `<div class="empty-list"><span class="loading-spinner"></span><p>Loading messages…</p></div>`;
+    const raw = state.messages[chat.id] || [];
+    const messages = raw.filter(isRenderableMessage);
     if (!messages.length) {
       return `<div class="empty-list"><span data-icon="chat"></span><b>No local messages yet</b><p>This conversation will fill in as ClawLink syncs. Older history is requested inside the app when available.</p></div>`;
     }
-    let lastDay = "";
-    return messages.map((message) => {
-      const day = dayLabel(message.timestamp);
-      const divider = day !== lastDay ? `<div class="day-divider"><span>${esc(day)}</span></div>` : "";
-      lastDay = day;
-      const own = Boolean(message.fromMe);
-      const media = messageMedia(message, chat.id);
-      const body = media + (message.body ? `<div class="message-text">${renderLinkedMessageText(message.body)}</div>` : "");
-      const typedDuration = !own ? state.typingDurationByMessage[message.id] : 0;
-      const typedLabel = typedDuration ? `<span class="message-duration" title="Observed WhatsApp typing duration">typed for ${esc(formatTypingDuration(typedDuration))}</span>` : "";
-      const receiptStatus = String(message.status || "sent").toLowerCase();
-      const receipt = !own || message.pending ? "" : receiptStatus === "read"
-        ? `<span class="message-status is-read" role="img" aria-label="Read" title="Read"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 12 4 4L16 6"/><path d="m11 14 2 2L23 6"/></svg></span>`
-        : receiptStatus === "delivered"
-          ? `<span class="message-status is-delivered" role="img" aria-label="Delivered" title="Delivered"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 12 4 4L16 6"/><path d="m11 14 2 2L23 6"/></svg></span>`
-          : `<span class="message-status is-sent" role="img" aria-label="Sent" title="Sent"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></span>`;
-      const meta = `<div class="message-meta"><span>${message.pending ? "Sending…" : esc(fullTime(message.timestamp))}</span>${typedLabel}${receipt}</div>`;
-      if (chat.isGroup && !chat.isChannel && chat.type !== "channel" && !String(chat.id || "").endsWith("@newsletter") && !own) {
-        const senderName = String(message.sender || message.senderPhone || "Group participant");
-        const avatarUrl = senderAvatarUrl(message.senderAvatar);
-        const phoneTitle = message.senderPhone && message.senderPhone !== senderName ? ` title="${esc(message.senderPhone)}"` : "";
-        const avatarHtml = `<span class="message-sender-avatar" aria-hidden="true"><img class="sender-avatar-placeholder" src="${esc(defaultAvatarSource("group"))}" alt="" loading="lazy" decoding="async"><img class="message-sender-photo" src="${esc(avatarUrl || defaultAvatarSource("group"))}" alt="" loading="lazy" decoding="async" onerror="this.remove()"></span>`;
-        return `${divider}<div class="message-row group-incoming">${avatarHtml}<div class="message-stack"><div class="message-sender"${phoneTitle}>${esc(senderName)}</div><div class="message-bubble">${body}${meta}</div></div></div>`;
-      }
-      return `${divider}<div class="message-row ${own ? "own" : ""}"><div class="message-bubble">${body}${meta}</div></div>`;
-    }).join("") + (state.typing[chat.id] ? '<div class="typing-indicator" aria-live="polite"><span class="typing-bubble"><i></i><i></i><i></i></span><span>typing…</span></div>' : "");
+    const lastDayRef = { day: "" };
+    return messages.map((message) => messageRowHtml(message, chat, lastDayRef)).join("") + (state.typing[chat.id] ? '<div class="typing-indicator" aria-live="polite"><span class="typing-bubble"><i></i><i></i><i></i></span></div>' : "");
+  }
+
+  function messageRenderSignature(message) {
+    return [message.id, message.timestamp, message.body, message.status, message.pending ? 1 : 0,
+      message.mediaUrl || "", message.filename || "", message.mediaDesc || "", message.reaction || "",
+      message.senderAvatar || ""].join("\u0001");
   }
 
   function updateVisibleConversationMessages() {
     const scroll = $("#message-scroll");
     const chat = state.chats.find((item) => item.id === state.selectedId);
     if (!scroll || !chat) return;
+    const raw = state.messages[chat.id] || [];
+    const messages = raw.filter(isRenderableMessage);
     const wasAtBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 48;
     const previousTop = scroll.scrollTop;
-    scroll.innerHTML = renderMessages(chat);
+    const count = messages.length;
+    const shownIds = scroll._clawShownIds || [];
+    const shownSigs = scroll._clawShownSigs || [];
+    const sameChat = scroll._clawChatId === chat.id && scroll.dataset.clawRendered === "1";
+    // Fast path: only new messages were appended and every previously shown
+    // message is unchanged. Append just the new rows instead of rebuilding the
+    // whole transcript (much less layout work during live conversations).
+    let canAppend = sameChat && count > shownIds.length && shownIds.length > 0;
+    if (canAppend) {
+      for (let i = 0; i < shownIds.length; i++) {
+        if (!messages[i] || messageRenderSignature(messages[i]) !== shownSigs[i]) { canAppend = false; break; }
+      }
+    }
+    if (canAppend) {
+      const lastDayRef = { day: scroll._clawLastDay || "" };
+      const holder = document.createElement("div");
+      holder.innerHTML = messages.slice(shownIds.length).map((message) => messageRowHtml(message, chat, lastDayRef)).join("");
+      scroll.querySelector(".typing-indicator")?.remove();
+      while (holder.firstChild) scroll.appendChild(holder.firstChild);
+      scroll._clawLastDay = lastDayRef.day;
+    } else {
+      const lastDayRef = { day: "" };
+      scroll.innerHTML = messages.length
+        ? messages.map((message) => messageRowHtml(message, chat, lastDayRef)).join("") + (state.typing[chat.id] ? '<div class="typing-indicator" aria-live="polite"><span class="typing-bubble"><i></i><i></i><i></i></span></div>' : "")
+        : `<div class="empty-list"><span data-icon="chat"></span><b>No local messages yet</b><p>This conversation will fill in as ClawLink syncs. Older history is requested inside the app when available.</p></div>`;
+      if (messages.length) hydrateIcons(scroll);
+      scroll._clawLastDay = lastDayRef.day;
+      pauseDetachedAudio();
+    }
+    scroll._clawShownIds = messages.map((m) => m.id);
+    scroll._clawShownSigs = messages.map(messageRenderSignature);
+    scroll._clawChatId = chat.id;
+    scroll.dataset.clawRendered = "1";
     scroll.scrollTop = wasAtBottom ? scroll.scrollHeight : Math.min(previousTop, scroll.scrollHeight);
+    chatEdgeLight.refresh();
   }
 
-  // Messages dissolve into pixel embers just above the composer dock, inspired
-  // by the burning conveyor edge on codewithemmy.com. The CSS mask on
-  // #message-scroll hides bubbles before they reach the input; this canvas adds
-  // the heat glow and rising embers where bubbles cross the burn zone.
-  const chatIncinerator = (() => {
-    const COLORS = ["#FF4A12", "#FF6A1C", "#FF8A3D", "#FFB06A", "#FFD9B5"];
-    let canvas = null;
-    let ctx = null;
-    let zoneEl = null;
+  // Light a composer's top edge when a message bubble touches/crosses it.
+  // Bubble positions are measured once (start/resize/scroll-end) so scrolling
+  // never performs per-bubble layout reads inside the animation frame.
+  function createEdgeLight(getScroll, getDock) {
+    let scroll = null;
+    let dock = null;
     let raf = 0;
-    let idleTimer = 0;
-    let last = 0;
-    let particles = [];
-    let budget = 0;
-    let width = 0;
-    let height = 0;
-    let reduced = false;
+    let settleTimer = 0;
+    let bubbles = [];
+    let scrollTopViewport = 0;
+    let dockTopViewport = 0;
+    let active = false;
 
+    function measure() {
+      if (!scroll?.isConnected || !dock?.isConnected) return;
+      const scrollRect = scroll.getBoundingClientRect();
+      const dockRect = dock.getBoundingClientRect();
+      scrollTopViewport = scrollRect.top;
+      dockTopViewport = dockRect.top;
+      const list = scroll.querySelectorAll('.message-bubble');
+      const next = new Array(list.length);
+      const base = scroll.scrollTop;
+      for (let i = 0; i < list.length; i++) {
+        const rect = list[i].getBoundingClientRect();
+        next[i] = [rect.top - scrollRect.top + base, rect.bottom - scrollRect.top + base];
+      }
+      bubbles = next;
+      paint();
+    }
+
+    function paint() {
+      if (!scroll?.isConnected || !dock?.isConnected) return;
+      // Position of the composer's top edge in the scroll container's content coordinates.
+      const edge = scroll.scrollTop + (dockTopViewport - scrollTopViewport);
+      let crossed = false;
+      // Bubbles are in DOM order (ascending top). Walk from the end only while
+      // their bottom can still reach the edge.
+      for (let i = bubbles.length - 1; i >= 0; i--) {
+        const top = bubbles[i][0], bottom = bubbles[i][1];
+        if (bottom < edge - 4) break;
+        if (top <= edge + 3 && bottom >= edge - 3) { crossed = true; break; }
+      }
+      if (crossed !== active) {
+        active = crossed;
+        dock.classList.toggle('message-edge-active', crossed);
+      }
+    }
+
+    function queue() {
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; paint(); });
+      // Re-measure after the user stops scrolling (lazy media may change heights).
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(measure, 140);
+    }
+    function refresh() { queue(); measure(); }
     function stop() {
       if (raf) cancelAnimationFrame(raf);
-      if (idleTimer) clearTimeout(idleTimer);
-      raf = 0; idleTimer = 0; particles = []; budget = 0;
-      zoneEl?.classList.remove("active");
-    }
-
-    function resize() {
-      if (!canvas) return;
-      const rect = canvas.getBoundingClientRect();
-      width = rect.width;
-      height = rect.height;
-      if (width <= 0 || height <= 0) return;
-      const dpr = Math.min(1.6, window.devicePixelRatio || 1);
-      const w = Math.max(1, Math.round(width * dpr));
-      const h = Math.max(1, Math.round(height * dpr));
-      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-      ctx = canvas.getContext("2d");
-      if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    }
-
-    function bubblesInZone() {
-      const scroll = $("#message-scroll");
-      if (!scroll || !canvas) return [];
-      const zone = canvas.getBoundingClientRect();
-      if (zone.height <= 0) return [];
-      const result = [];
-      for (const node of scroll.querySelectorAll(".message-bubble")) {
-        const r = node.getBoundingClientRect();
-        if (r.bottom <= zone.top + 2 || r.top >= zone.bottom) continue;
-        const top = Math.max(r.top, zone.top);
-        const bottom = Math.min(r.bottom, zone.bottom);
-        if (bottom - top < 2) continue;
-        result.push({ left: r.left, right: r.right, top, bottom, zoneLeft: zone.left, zoneTop: zone.top });
-      }
-      return result;
-    }
-
-    function scheduleIdle() {
-      if (idleTimer) clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => {
-        idleTimer = 0;
-        last = performance.now();
-        raf = requestAnimationFrame(frame);
-      }, 80);
-    }
-
-    function frame(now) {
       raf = 0;
-      if (!canvas || !canvas.isConnected || !$("#app-shell.chat-open")) { stop(); return; }
-      if (!ctx) resize();
-      if (!ctx || width <= 0 || height <= 0) { resize(); scheduleIdle(); return; }
-      const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
-      last = now;
-      const bubbles = bubblesInZone();
-      const active = bubbles.length > 0;
-      zoneEl?.classList.toggle("active", active);
-
-      if (active && !reduced) {
-        let span = 0;
-        let depth = 0;
-        for (const b of bubbles) {
-          span += Math.max(0, b.right - b.left);
-          depth += Math.min(1, (b.bottom - b.top) / Math.max(1, height));
-        }
-        const rate = Math.min(190, 48 + span * 0.32 * Math.min(1.7, Math.max(1, depth * bubbles.length)));
-        budget = Math.min(5, budget + rate * dt);
-        while (budget >= 1 && particles.length < 170) {
-          budget -= 1;
-          const b = bubbles[Math.floor(Math.random() * bubbles.length)];
-          const yWorld = b.bottom - Math.random() * Math.min(38, b.bottom - b.top);
-          const xWorld = b.left + Math.random() * Math.max(1, b.right - b.left);
-          const maxLife = 0.34 + Math.random() * 0.62;
-          particles.push({
-            x: xWorld - b.zoneLeft,
-            y: yWorld - b.zoneTop,
-            vx: (Math.random() - 0.5) * 26,
-            vy: -22 - Math.random() * 58,
-            life: maxLife,
-            maxLife,
-            size: 1.2 + Math.random() * 2.4,
-            color: COLORS[Math.floor(Math.random() * COLORS.length)],
-            square: Math.random() > 0.35,
-          });
-        }
-      }
-      if (!active) budget = 0;
-
-      for (let i = particles.length - 1; i >= 0; i--) {
-        const p = particles[i];
-        p.life -= dt;
-        if (p.life <= 0) { particles.splice(i, 1); continue; }
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-        p.vy -= 26 * dt;
-        p.vx *= 1 - Math.min(1, 0.7 * dt);
-      }
-
-      ctx.clearRect(0, 0, width, height);
-      for (const p of particles) {
-        const ratio = p.life / p.maxLife;
-        ctx.globalAlpha = Math.max(0, Math.min(1, ratio * 1.8));
-        ctx.fillStyle = p.color;
-        const size = p.size * (0.55 + 0.45 * ratio);
-        if (p.square) ctx.fillRect(p.x, p.y, size, size);
-        else {
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, size * 0.55, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-      ctx.globalAlpha = 1;
-
-      if (!active && particles.length === 0) scheduleIdle();
-      else raf = requestAnimationFrame(frame);
+      clearTimeout(settleTimer);
+      scroll?.removeEventListener('scroll', queue);
+      window.removeEventListener('resize', refresh);
+      dock?.classList.remove('message-edge-active');
+      active = false;
+      bubbles = [];
+      scroll = null; dock = null;
     }
-
     function start() {
       stop();
-      zoneEl = $("#chat-incinerator");
-      canvas = $("#chat-incinerator-canvas");
-      if (!zoneEl || !canvas) return;
-      reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-      resize();
-      last = performance.now();
-      raf = requestAnimationFrame(frame);
+      scroll = getScroll();
+      dock = getDock();
+      if (!scroll || !dock) return;
+      scroll.addEventListener('scroll', queue, { passive: true });
+      window.addEventListener('resize', refresh, { passive: true });
+      measure();
     }
+    return { start, stop, refresh };
+  }
 
-    window.addEventListener("resize", () => { if (canvas?.isConnected) resize(); });
-    return { start, stop, refresh: resize };
-  })();
+  const chatEdgeLight = createEdgeLight(
+    () => $('#message-scroll'),
+    () => $('#app-shell.chat-open nav.bottom-nav.chat-composer-dock'),
+  );
+  const assistantEdgeLight = createEdgeLight(
+    () => $('#assistant-scroll'),
+    () => $('#assistant-form'),
+  );
 
   function renderConversation() {
     const pane = $("#conversation-pane");
@@ -1053,7 +1595,7 @@
     const selectionEnd = previousInput?.selectionEnd ?? selectionStart;
     const chat = state.chats.find((item) => item.id === state.selectedId);
     if (!chat) {
-      chatIncinerator.stop();
+      chatEdgeLight.stop();
       pane.innerHTML = `<div class="conversation-empty"><div class="empty-conversation-content">
         <div class="empty-illustration" data-icon="chat"></div>
         <h2>Your conversations,<br>with a little more intelligence.</h2>
@@ -1075,16 +1617,17 @@
     </div>
     <div class="message-scroll" id="message-scroll">${renderMessages(chat)}</div>
     ${isMobileLayout() ? "" : '<div class="desktop-chat-dock" id="desktop-chat-dock"></div>'}
-    <div class="chat-incinerator" id="chat-incinerator" aria-hidden="true"><canvas id="chat-incinerator-canvas"></canvas></div>
 `;
     if (persistentWallpaperVideo) pane.prepend(persistentWallpaperVideo);
     if (persistentWallpaperAudioToggle) pane.append(persistentWallpaperAudioToggle);
     renderChatDock(chat);
     hydrateIcons(pane);
+    autoDownloadPendingAudio(chat.id);
+    pauseDetachedAudio();
     const scroll = $("#message-scroll");
     if (scroll) scroll.scrollTop = wasAtBottom ? scroll.scrollHeight : Math.min(previousScrollTop, scroll.scrollHeight);
     applyWallpaperToConversation();
-    chatIncinerator.start();
+    chatEdgeLight.start();
     $("#chat-ai-toggle")?.addEventListener("click", () => toggleChatAi(chat));
     $("#chat-read-aloud")?.addEventListener("click", () => {
       const enabledChats = new Set(state.settings.audioReadEnabledChats || []);
@@ -1116,16 +1659,18 @@
     ["1F31F","Sparkle"],["1F64C","Praise"],["1F4AA","Strong"],["1F60E","Cool"]
   ];
   let stickerPickerChatId = "";
+  let stickerPickerAssistantMode = false;
   let stickerPickerTab = "emoji";
   let stickerPickerBusy = false;
   let stickerSearch = "";
   let stickerSearchOpen = false;
-  let stickerCategory = "recent";
+  let stickerCategory = "all";
   let stickerObjectUrls = [];
   let favoriteStickerIds = JSON.parse(localStorage.getItem("clawlink-favorite-stickers") || "[]");
   let gifRequestSequence = 0;
-  const EMOJI_GROUPS = { Smileys: "😀 😃 😄 😁 😆 😅 😂 🙂 🙃 🫠 😉 😊 😇 🥰 😍 🤩 😘 😗 ☺️ 😚 😙 🥲 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🫢 🫣 🤫 🤔 🫡 🤐 🤨 😐 😑 😶 🫥 😏 😒 🙄 😬 😮‍💨 🤥 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🤧 🥵 🥶 🥴 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 🫤 😟 🙁 ☹️ 😮 😯 😲 😳 🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 👿 💀 ☠️ 💩 🤡 👹 👺 👻 👽 👾 🤖 🎃".split(" "), People: "👋 🤚 🖐️ ✋ 🖖 🫱 🫲 🫳 🫴 👌 🤌 🤏 ✌️ 🤞 🫰 🤟 🤘 🤙 👈 👉 👆 🖕 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 🫶 👐 🤲 🙏 💪 🦾 🦿 🦵 🦶 👂 🦻 👃 🧠 🫀 🫁 👀 👁️ 👅 👄".split(" "), Nature: "🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🙈 🙉 🙊 🐔 🐧 🐦 🐤 🦆 🦅 🦉 🦇 🐺 🐗 🐴 🦄 🐝 🪱 🦋 🐌 🐞 🐜 🪲 🕷️ 🦂 🐢 🐍 🦎 🦖 🦕 🐙 🦑 🦐 🦞 🦀 🐡 🐠 🐟 🐬 🐳 🦈 🐊 🐅 🐆 🦓 🦍 🦧 🐘 🦛 🦏 🐪 🦒 🦘 🦬 🐄 🐎 🐖 🐑 🐐 🦌 🐕 🐈 🐓 🦃 🦚 🦜 🐇 🦔".split(" "), Symbols: "❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝 💟 💯 🔥 ✨ ⭐ 🌟 💫 ⚡ ☀️ 🌈 ☁️ ❄️ ☃️ ☂️ ☔ 💧 🌊".split(" ") };
-  let recentEmojis = JSON.parse(localStorage.getItem("clawlink-recent-emojis") || "null") || ["😂","😅","😳","🦁","🙈","🤔","🧍","👨🏾","😮","🙋🏽‍♀️","🙇🏾‍♂️","😌","🙂","😎","😫","🔥","🚀","😯","😞","😶‍🌫️","😈","😒","😭","😴","😜","🫶","💯","🤨","🧠","🇬🇭"];
+  const EMOJI_GROUPS = window.CLAWLINK_EMOJI_GROUPS || {};
+  const EMOJI_ONLY_SET = new Set(Object.values(EMOJI_GROUPS).flat());
+  let recentEmojis = (() => { try { const value=JSON.parse(localStorage.getItem("clawlink-recent-emojis")||"[]"); return Array.isArray(value)?value.filter(x=>typeof x==="string" && x.length<=16).slice(0,32):[]; } catch (_) { return []; } })();
 
   function openStickerDb() {
     return new Promise((resolve, reject) => {
@@ -1167,8 +1712,34 @@
     if (!response.ok) throw new Error("Could not load this sticker from the conversation.");
     const blob = await response.blob();
     if (!blob.type.startsWith("image/") || blob.size > 8 * 1024 * 1024) throw new Error("This sticker is not a supported image or is too large.");
-    await saveStickerRecord({ id: `chat-${uid()}`, name: name || "Saved WhatsApp sticker", blob, mime: blob.type, source: "conversation" });
+    const id = `chat-${uid()}`;
+    const cleanName = String(name || "").trim() || "Saved WhatsApp sticker";
+    await saveStickerRecord({ id, name: cleanName, blob, mime: blob.type, source: "conversation" });
     toast("Sticker saved to your local library.");
+    return id;
+  }
+
+  function promptStickerName({ title = "Save sticker", confirmLabel = "Save", defaultName = "", hint = "Give this sticker a name so you can search for it in your sticker library." } = {}) {
+    return new Promise(resolve => {
+      let settled = false;
+      const finish = value => { if (settled) return; settled = true; resolve(value); };
+      openModal(`<div class="modal-header"><div><h2>${esc(title)}</h2><p>${esc(hint)}</p></div><button class="icon-button" id="sticker-name-close" aria-label="Close">${iconSvg("x")}</button></div>
+        <label class="sticker-name-field" for="sticker-name-input"><span>Sticker name</span><input id="sticker-name-input" type="text" maxlength="60" placeholder="e.g. Funny cat" value="${esc(defaultName)}" autocomplete="off"></label>
+        <div class="modal-actions"><button type="button" class="button secondary" data-modal-close id="sticker-name-cancel">Cancel</button><button type="button" class="button primary" id="sticker-name-save">${esc(confirmLabel)}</button></div>`);
+      const input = $("#sticker-name-input");
+      const save = () => {
+        const value = String(input?.value || "").trim();
+        if (!value) { toast("Enter a name for this sticker.", "warning"); input?.focus(); return; }
+        finish(value); closeModal();
+      };
+      const cancel = () => { finish(null); closeModal(); };
+      $("#sticker-name-save")?.addEventListener("click", save);
+      $("#sticker-name-cancel")?.addEventListener("click", cancel);
+      $("#sticker-name-close")?.addEventListener("click", cancel);
+      $("#modal-root .modal-backdrop")?.addEventListener("mousedown", event => { if (event.target === event.currentTarget) finish(null); });
+      input?.addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); save(); } });
+      setTimeout(() => { input?.focus(); input?.select(); }, 60);
+    });
   }
 
   function blobDataUrl(blob) {
@@ -1207,17 +1778,7 @@
     return categories.map(([id,icon,label]) => `<button type="button" class="picker-category-button" data-emoji-category="${id}" aria-label="${label}" title="${label}"><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg></button>`).join("");
   }
   function emojiGroupsForPicker() {
-    return {
-      smileys: EMOJI_GROUPS.Smileys,
-      people: EMOJI_GROUPS.People,
-      nature: EMOJI_GROUPS.Nature,
-      food: "🍏 🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🫐 🍒 🍑 🥭 🍍 🥥 🥝 🍅 🍆 🥑 🥦 🥬 🥒 🌶️ 🫑 🌽 🥕 🫒 🧄 🧅 🥔 🍠 🥐 🥯 🍞 🥖 🥨 🧀 🥚 🍳 🥞 🧇 🥓 🥩 🍗 🍔 🍟 🍕 🥪 🌮 🌯 🥗 🍝 🍜 🍲 🍛 🍚 🍣 🍦 🥧 🧁 🍰 🎂 🍭 🍬 🍫 🍿 🍩 🍪 ☕ 🍵 🧃 🥤 🧋".split(" "),
-      travel: "🚗 🚕 🚙 🚌 🚎 🏎️ 🚓 🚑 🚒 🚐 🛻 🚚 🚛 🚜 🏍️ 🛵 🚲 🛴 🚏 ✈️ 🛫 🛬 🚁 🚀 🛸 ⛵ 🚤 🚢 ⚓ 🏖️ 🏝️ 🏜️ 🌋 ⛰️ 🏔️ 🏕️ 🏙️ 🌆 🌇 🌃 🏘️ 🏠 🏡 🏢 🏥 🏦 🏨 🏫 🏰 🗼 🗽 ⛩️ 🕌 ⛪ 🎡 🎢 🎠".split(" "),
-      activities: "⚽ 🏀 🏈 ⚾ 🎾 🏐 🏉 🎱 🥏 🎳 🏓 🏸 🥊 🥋 🛹 🛼 ⛸️ 🎿 🏂 🏄 🚣 🧗 🚵 🚴 🏇 🏊 🏋️ 🚶 🏃 🕺 💃 🎮 🎲 🎯 🎨 🎭 🎤 🎧 🎸 🥁 🎺 🎻 🎹 🎼".split(" "),
-      objects: "⌚ 📱 💻 ⌨️ 🖥️ 🖨️ 🖱️ 🕹️ 💽 💾 💿 📷 📸 📹 🎥 📞 ☎️ 📺 📻 🎙️ ⏰ ⏳ 🔋 🔌 💡 🔦 🕯️ 🧯 🧺 🚿 🛁 🧼 🪥 🧽 🧹 🚽 🔧 🔨 🛠️ ⚙️ 🧲 🔭 🔬 🛒 🚪 🪟 📦 ✂️ 📌 📎 🖊️ 📝 ✏️ 🔍 🔒 🔓 📩 📧 📬 📜 📄 📆 📅 📋 📊 📈 📉 🔖 🔗 🗺️ 🧭 💼 📁 📂".split(" "),
-      symbols: EMOJI_GROUPS.Symbols,
-      flags: "🏳️ 🏴 🏁 🚩 🏳️‍🌈 🏳️‍⚧️ 🇬🇭 🇳🇬 🇰🇪 🇿🇦 🇺🇸 🇬🇧 🇨🇦 🇦🇺 🇫🇷 🇩🇪 🇮🇹 🇪🇸 🇵🇹 🇳🇱 🇸🇪 🇳🇴 🇩🇰 🇫🇮 🇵🇱 🇬🇷 🇹🇷 🇷🇺 🇺🇦 🇮🇳 🇵🇰 🇧🇩 🇨🇳 🇯🇵 🇰🇷 🇸🇬 🇧🇷 🇦🇷 🇲🇽 🇯🇲 🇹🇿 🇺🇬 🇿🇲 🇿🇼 🇨🇮 🇸🇳 🇲🇱 🇧🇫 🇨🇲 🇸🇩".split(" ")
-    };
+    return { smileys:EMOJI_GROUPS.Smileys||[], people:EMOJI_GROUPS.People||[], nature:EMOJI_GROUPS.Nature||[], food:EMOJI_GROUPS.Food||[], travel:EMOJI_GROUPS.Travel||[], activities:EMOJI_GROUPS.Activities||[], objects:EMOJI_GROUPS.Objects||[], symbols:EMOJI_GROUPS.Symbols||[], flags:EMOJI_GROUPS.Flags||[] };
   }
   function renderEmojiGrid() {
     const grid=$("#sticker-grid"); if(!grid)return;
@@ -1229,39 +1790,53 @@
       grid.innerHTML=matches.length?`<div class="picker-emoji-grid">${matches.map(e=>`<button type="button" class="emoji-choice" data-emoji="${esc(e)}" aria-label="Insert ${esc(e)}">${e}</button>`).join("")}</div>`:`<div class="sticker-empty">No matching emoji.</div>`;
       return;
     }
-    const recentMarkup=`<section id="emoji-section-recent" class="emoji-group"><h4>Recents</h4><div>${recentEmojis.map(e=>`<button type="button" class="emoji-choice" data-emoji="${esc(e)}" aria-label="Insert ${esc(e)}">${e}</button>`).join("")}</div></section>`;
+    const recentMarkup=`<section id="emoji-section-recent" class="emoji-group"><h4>Recents</h4>${recentEmojis.length?`<div>${recentEmojis.map(e=>`<button type="button" class="emoji-choice" data-emoji="${esc(e)}" aria-label="Insert ${esc(e)}">${e}</button>`).join("")}</div>`:`<p class="emoji-recents-empty">No recently used emojis yet.</p>`}</section>`;
     const groupMarkup=Object.entries(groups).map(([id,items])=>`<section id="emoji-section-${id}" class="emoji-group"><h4>${({smileys:"Smileys & people",people:"People & body",nature:"Animals & nature",food:"Food & drink",travel:"Travel & places",activities:"Activities",objects:"Objects",symbols:"Symbols",flags:"Flags"})[id]||id}</h4><div>${items.map(e=>`<button type="button" class="emoji-choice" data-emoji="${esc(e)}" aria-label="Insert ${esc(e)}">${e}</button>`).join("")}</div></section>`).join("");
     grid.innerHTML=recentMarkup+groupMarkup;
   }
   function stickerCategoryMarkup() {
-    return `<button type="button" class="picker-category-button active" data-sticker-category="recent" aria-label="Recent stickers">${iconSvg("refresh")}</button><button type="button" class="picker-category-button" data-sticker-category="favorites" aria-label="Favourite stickers">★</button><button type="button" class="picker-category-button sticker-pack-shortcut" data-sticker-category="pack-funny" aria-label="Funny sticker pack">😂</button><button type="button" class="picker-category-button sticker-pack-shortcut" data-sticker-category="pack-cute" aria-label="Cute sticker pack">🐶</button><button type="button" class="picker-category-button sticker-pack-shortcut" data-sticker-category="pack-love" aria-label="Love sticker pack">❤️</button><button type="button" class="picker-category-button" data-sticker-category="online" aria-label="Browse sticker packs">＋</button>`;
+    return `<button type="button" class="picker-category-button active" data-sticker-category="all" aria-label="Favourites and all stickers" title="Favourites first">★</button><button type="button" class="picker-category-button" data-sticker-category="saved" aria-label="Saved stickers" title="Saved">${iconSvg("sticker")}</button><button type="button" class="picker-category-button" data-sticker-category="online" aria-label="Online stickers" title="Online">＋</button>`;
   }
   async function renderStickerGrid() {
     const grid=$("#sticker-grid"); if(!grid)return;
     revokeStickerObjectUrls(); grid.classList.remove("emoji-grid");
     grid.innerHTML='<div class="sticker-empty">Loading stickers…</div>';
     try {
-      if(stickerCategory.startsWith("pack-") || stickerCategory==="online") {
-        const words=stickerCategory==="pack-funny"?["laughing","happy","crying","angry","thinking","party","celebrate"]:stickerCategory==="pack-cute"?["panda","cat","dog","fox","unicorn"]:stickerCategory==="pack-love"?["love","heart","thanks","praise"]:[];
-        const items=onlineStickerItems().filter(item=>!words.length||words.some(word=>item.name.toLowerCase().includes(word)));
-        const filtered=items.filter(item=>(item.name+" "+item.code).toLowerCase().includes(stickerSearch.toLowerCase()));
-        grid.innerHTML=`<button type="button" class="gboard-create-sticker" id="sticker-create-tile"><span class="create-sticker-plus">＋</span><b>Create<br>sticker</b></button>${filtered.map(item=>`<button type="button" class="gboard-sticker-tile" data-online-sticker-send="${esc(item.id)}" aria-label="Send ${esc(item.name)}"><img src="${esc(item.url)}" alt="" loading="lazy"></button>`).join("")}`;
-        return;
-      }
-      const items=await listSavedStickers();
-      const categoryItems=stickerCategory==="favorites"?items.filter(item=>favoriteStickerIds.includes(item.id)):items;
-      const filtered=categoryItems.filter(item=>(item.name||"").toLowerCase().includes(stickerSearch.toLowerCase()));
-      const tiles=filtered.map(item=>{
+      const query=stickerSearch.trim().toLowerCase();
+      const match=item=>((item.name||"")+" "+(item.code||"")).toLowerCase().includes(query);
+      const savedItems=await listSavedStickers();
+      const favItems=savedItems.filter(item=>favoriteStickerIds.includes(item.id));
+      const onlineItems=onlineStickerItems();
+      const savedTile=item=>{
         const url=URL.createObjectURL(item.blob); stickerObjectUrls.push(url);
-        return `<button type="button" class="gboard-sticker-tile" data-sticker-send="${esc(item.id)}" aria-label="Send ${esc(item.name||"sticker")}"><img src="${url}" alt="" loading="lazy"></button>`;
-      }).join("");
-      grid.innerHTML=`<button type="button" class="gboard-create-sticker" id="sticker-create-tile"><span class="create-sticker-plus">＋</span><b>Create<br>sticker</b></button>${tiles || `<div class="sticker-empty">Your recent stickers will appear here.</div>`}`;
+        const fav=favoriteStickerIds.includes(item.id);
+        return `<button type="button" class="gboard-sticker-tile${fav?" is-favourite":""}" data-sticker-send="${esc(item.id)}" aria-label="Send ${esc(item.name||"sticker")}" title="${esc(item.name||"sticker")}"><img src="${url}" alt="" loading="lazy">${fav?'<span class="sticker-fav-badge" aria-hidden="true">★</span>':''}</button>`;
+      };
+      const onlineTile=item=>`<button type="button" class="gboard-sticker-tile" data-online-sticker-send="${esc(item.id)}" aria-label="Send ${esc(item.name)}" title="${esc(item.name)}"><img src="${esc(item.url)}" alt="" loading="lazy"></button>`;
+      const createTile=`<button type="button" class="gboard-create-sticker" id="sticker-create-tile" aria-label="Create sticker"><span class="create-sticker-plus">＋</span><b>Create<br>sticker</b></button>`;
+      const favFiltered=favItems.filter(match), savedFiltered=savedItems.filter(match), onlineFiltered=onlineItems.filter(match);
+      const section=(id,title,body,empty)=>`<section class="sticker-section" id="sticker-section-${id}" data-sticker-section="${id}"><h4 class="sticker-section-title">${title}</h4><div class="sticker-section-grid">${body||`<div class="sticker-empty">${empty}</div>`}</div></section>`;
+      const sections=[];
+      if (stickerCategory==="all" || stickerCategory==="favorites") {
+        const body=favFiltered.map(savedTile).join("");
+        if (stickerCategory!=="all" || !query || body) sections.push(section("favourites","Favourites",body,query?"No matching favourite stickers.":"No favourites yet. Tap a sticker and choose Add to favourites."));
+      }
+      if (stickerCategory==="all" || stickerCategory==="saved") {
+        const body=savedFiltered.map(savedTile).join("");
+        if (stickerCategory!=="all" || !query || body) sections.push(section("saved","Saved",createTile+body,query?"No matching saved stickers.":"Save stickers from your chats and they will appear here."));
+      }
+      if (stickerCategory==="all" || stickerCategory==="online") {
+        const body=onlineFiltered.map(onlineTile).join("");
+        if (stickerCategory!=="all" || !query || body) sections.push(section("online","Online",body,query?"No matching online stickers.":"No online stickers found."));
+      }
+      if (!sections.length) { grid.innerHTML='<div class="sticker-empty">No matching stickers.</div>'; return; }
+      grid.innerHTML=`<div class="sticker-sections">${sections.join("")}</div>`;
     } catch(error) { grid.innerHTML=`<div class="sticker-empty">${esc(error.message||"Sticker library unavailable.")}</div>`; }
   }
   async function loadGiphyResults(query="") {
     const grid=$("#sticker-grid"); if(!grid)return;
     grid.classList.remove("emoji-grid");
-    const apiKey=(localStorage.getItem("clawlink-giphy-api-key")||"").trim();
+    const apiKey=(localStorage.getItem("clawlink-giphy-api-key")||window.CLAWLINK_GIPHY_API_KEY||"").trim();
     if(!apiKey) {
       grid.innerHTML=`<div class="giphy-connect-state"><div class="giphy-state-icon">GIF</div><strong>GIFs are ready to connect</strong><p>Add your GIPHY API key to load trending GIFs and search results. The key stays in this app on this device.</p><button type="button" id="giphy-connect">Connect GIPHY</button><small>Powered by GIPHY</small></div>`;
       $("#giphy-connect")?.addEventListener("click",()=>{
@@ -1307,7 +1882,7 @@
     toast("GIF queued for WhatsApp.");
   }
   function openStickerPicker(chat) {
-    stickerPickerChatId=chat.id; stickerPickerTab="emoji"; stickerCategory="recent"; stickerSearch=""; stickerSearchOpen=false;
+    stickerPickerChatId=chat.id; stickerPickerAssistantMode=state.page==="assistant"; stickerPickerTab="emoji"; stickerCategory="all"; stickerSearch=""; stickerSearchOpen=false;
     $("#sticker-picker")?.remove();
     document.body.insertAdjacentHTML("beforeend",`
       <div class="sticker-picker-backdrop" id="sticker-picker" role="dialog" aria-modal="true" aria-label="Emoji, GIF and sticker picker">
@@ -1330,7 +1905,7 @@
         </section>
       </div>`);
     const picker=$("#sticker-picker");
-    const close=()=>{revokeStickerObjectUrls();picker?.remove();};
+    const close=()=>{revokeStickerObjectUrls();picker?.remove();stickerPickerAssistantMode=false;};
     $(".gboard-handle-wrap",picker)?.addEventListener("click",close);
     picker?.addEventListener("click",event=>{if(event.target===picker)close();});
     $$("[data-sticker-tab]",picker).forEach(button=>button.addEventListener("click",()=>{
@@ -1342,7 +1917,7 @@
       $("#gboard-category-rail").hidden=stickerPickerTab==="gif";
       if(stickerPickerTab==="emoji") { $("#gboard-category-rail").innerHTML=emojiCategoryMarkup(); renderEmojiGrid(); }
       else if(stickerPickerTab==="gif")loadGiphyResults("");
-      else { $("#gboard-category-rail").innerHTML=stickerCategoryMarkup(); stickerCategory="recent"; renderStickerGrid(); }
+      else { $("#gboard-category-rail").innerHTML=stickerCategoryMarkup(); stickerCategory="all"; renderStickerGrid(); }
     }));
     $("#sticker-search-toggle")?.addEventListener("click",()=>{
       stickerSearchOpen=!stickerSearchOpen; $("#gboard-search-row").hidden=!stickerSearchOpen;
@@ -1357,7 +1932,7 @@
     });
     $("#sticker-search-clear")?.addEventListener("click",()=>{stickerSearch="";const input=$("#sticker-search-input");if(input)input.value="";if(stickerPickerTab==="emoji")renderEmojiGrid();else if(stickerPickerTab==="gif")loadGiphyResults("");else renderStickerGrid();});
     $("#sticker-backspace")?.addEventListener("click",()=>{
-      const input=$("#chat-input");if(!input)return;
+      const input=stickerPickerAssistantMode?$("#assistant-input"):$("#chat-input");if(!input)return;
       const start=input.selectionStart??input.value.length,end=input.selectionEnd??input.value.length;
       if(start!==end)input.value=input.value.slice(0,start)+input.value.slice(end);
       else if(start>0){const chars=Array.from(input.value.slice(0,start));chars.pop();const prefix=chars.join("");input.value=prefix+input.value.slice(end);input.setSelectionRange(prefix.length,prefix.length);}
@@ -1374,7 +1949,7 @@
     });
     $("#gboard-category-rail")?.addEventListener("click",event=>{
       const stickerButton=event.target.closest("[data-sticker-category]");
-      if(stickerButton){stickerCategory=stickerButton.dataset.stickerCategory;$$("[data-sticker-category]",picker).forEach(item=>item.classList.toggle("active",item===stickerButton));renderStickerGrid();return;}
+      if(stickerButton){stickerCategory=stickerButton.dataset.stickerCategory;$$("[data-sticker-category]",picker).forEach(item=>item.classList.toggle("active",item===stickerButton));const content=$("#sticker-grid");if(content)content.scrollTop=0;renderStickerGrid();return;}
       const button=event.target.closest("[data-emoji-category]");if(!button)return;
       const id=button.dataset.emojiCategory;
       if(id==="recent")$("#emoji-section-recent")?.scrollIntoView({block:"start",behavior:"smooth"});
@@ -1394,7 +1969,7 @@
       if(emoji){
         const value=emoji.dataset.emoji;recentEmojis=[value,...recentEmojis.filter(x=>x!==value)].slice(0,32);
         localStorage.setItem("clawlink-recent-emojis",JSON.stringify(recentEmojis));
-        const input=$("#chat-input");if(input){const start=input.selectionStart??input.value.length,end=input.selectionEnd??input.value.length;input.value=input.value.slice(0,start)+value+input.value.slice(end);input.setSelectionRange(start+value.length,start+value.length);input.dispatchEvent(new Event("input",{bubbles:true}));input.focus();}
+        const input=stickerPickerAssistantMode?$("#assistant-input"):$("#chat-input");if(input){const start=input.selectionStart??input.value.length,end=input.selectionEnd??input.value.length;input.value=input.value.slice(0,start)+value+input.value.slice(end);input.setSelectionRange(start+value.length,start+value.length);input.dispatchEvent(new Event("input",{bubbles:true}));input.focus();}
         return;
       }
       if(event.target.closest("#sticker-create-tile")){ $("#sticker-local-file")?.click(); return; }
@@ -1404,9 +1979,9 @@
       if(stickerPickerBusy)return;
       try {
         stickerPickerBusy=true;
-        if(send){const item=(await listSavedStickers()).find(x=>x.id===send.dataset.stickerSend);if(!item)throw new Error("Saved sticker is unavailable.");await sendStickerBlob(stickerPickerChatId,item.blob,item.name,"");close();}
-        else if(online){const item=onlineStickerItems().find(x=>x.id===online.dataset.onlineStickerSend);if(!item)throw new Error("Sticker not found.");const response=await fetch(item.url);if(!response.ok)throw new Error("Could not load this sticker.");await sendStickerBlob(stickerPickerChatId,await response.blob(),`${item.code}.png`,"");close();}
-        else if(gif){await sendGiphyItem(gif);close();}
+        if(send){const item=(await listSavedStickers()).find(x=>x.id===send.dataset.stickerSend);if(!item)throw new Error("Saved sticker is unavailable.");if(stickerPickerAssistantMode){addAssistantFiles([new File([item.blob],item.name||"sticker.webp",{type:item.mime||item.blob.type||"image/webp"})]);close();}else{await sendStickerBlob(stickerPickerChatId,item.blob,item.name,"");close();}}
+        else if(online){const item=onlineStickerItems().find(x=>x.id===online.dataset.onlineStickerSend);if(!item)throw new Error("Sticker not found.");const response=await fetch(item.url);if(!response.ok)throw new Error("Could not load this sticker.");const blob=await response.blob();if(stickerPickerAssistantMode){addAssistantFiles([new File([blob],`${item.code}.png`,{type:blob.type||"image/png"})]);close();}else{await sendStickerBlob(stickerPickerChatId,blob,`${item.code}.png`,"");close();}}
+        else if(gif){if(stickerPickerAssistantMode){const url=gif.dataset.giphyMp4||gif.dataset.giphyUrl;const response=await fetch(url);if(!response.ok)throw new Error("Could not load this GIF.");const blob=await response.blob();addAssistantFiles([new File([blob],gif.dataset.giphyMp4?"reaction.mp4":"reaction.gif",{type:blob.type||(gif.dataset.giphyMp4?"video/mp4":"image/gif")})]);close();}else{await sendGiphyItem(gif);close();}}
       } catch(error){toast(error.message||"Media action failed.","error");}
       finally{stickerPickerBusy=false;}
     });
@@ -1418,13 +1993,26 @@
     const nav = mobile ? $(".bottom-nav") : $("#desktop-chat-dock");
     if (!nav) return;
     if (mobile) {
+      // Park the Assistant composer before reusing its shared bottom slot.
+      if ($("#assistant-form")?.parentElement === nav) {
+        homeAssistantComposer();
+        nav.classList.remove("assistant-composer-dock");
+      }
+      $("#app-shell")?.classList.remove("assistant-chat-open");
+      nav.hidden = false;
       nav.classList.add("chat-composer-dock");
+      nav.classList.remove("assistant-composer-dock");
       nav.classList.toggle("ai-active", chat.aiMode === "ALWAYS");
       nav.setAttribute("aria-label", chat.aiMode === "ALWAYS" ? "Message composer, AI active" : "Message composer");
     }
     // The existing navbar stays intact; only its controls transition in chat mode.
     // On desktop/tablet layouts the same composer renders in the conversation footer.
     nav.innerHTML =
+      '<div class="chat-reply-bar" id="chat-reply-bar" hidden>' +
+        '<span class="chat-reply-accent" aria-hidden="true"></span>' +
+        '<span class="chat-reply-copy"><b id="chat-reply-name"></b><span id="chat-reply-text"></span></span>' +
+        '<button class="chat-reply-cancel" id="chat-reply-cancel" type="button" aria-label="Cancel reply">' + iconSvg("x") + '</button>' +
+      '</div>' +
       '<button class="chat-dock-back" id="chat-dock-back" type="button" aria-label="Back to conversations" title="Back to chats">' + iconSvg("chevron-left") + '</button>' +
       '<textarea class="chat-nav-input" id="chat-input" rows="1" maxlength="100000" aria-label="Message ' + esc(chat.name) + '" placeholder="Message">' + esc(state.composerDrafts[chat.id] || "") + '</textarea>' +
       '<input id="chat-media-input" type="file" accept="*/*" hidden>' +
@@ -1434,6 +2022,8 @@
       '<button class="chat-nav-send" id="chat-send" type="button" aria-label="Send message" hidden>' + iconSvg("send") + '</button>' +
       '';
     $("#chat-dock-back")?.addEventListener("click", closeConversation);
+    $("#chat-reply-cancel")?.addEventListener("click", () => { clearReplyTarget(chat.id); });
+    updateReplyBar(chat.id);
     const input = $("#chat-input");
     const resizeComposer = () => {
       if (!input) return;
@@ -1487,11 +2077,81 @@
     messageScroll?.addEventListener("pointerup", cancelMediaHold);
     messageScroll?.addEventListener("pointercancel", cancelMediaHold);
     messageScroll?.addEventListener("pointerleave", cancelMediaHold);
+    messageScroll?.addEventListener("pointerdown", event => {
+      const wave = event.target.closest("[data-audio-wave]");
+      if (!wave) return;
+      const player = wave.closest("[data-audio-player]");
+      if (!player) return;
+      const c = ensureAudioController(player);
+      if (!c) return;
+      event.preventDefault();
+      try { wave.setPointerCapture(event.pointerId); } catch (_) {}
+      c.dragging = true;
+      const ratioAt = ev => {
+        const rect = wave.getBoundingClientRect();
+        return Math.min(1, Math.max(0, rect.width > 0 ? (ev.clientX - rect.left) / rect.width : 0));
+      };
+      const paint = ev => { c.dragRatio = ratioAt(ev); updateAudioUi(c); };
+      const finish = ev => {
+        if (ev && ev.type !== "pointercancel") c.dragRatio = ratioAt(ev);
+        wave.removeEventListener("pointermove", paint);
+        wave.removeEventListener("pointerup", finish);
+        wave.removeEventListener("pointercancel", finish);
+        const targetRatio = c.dragRatio;
+        seekAudioTo(c, targetRatio);
+      };
+      paint(event);
+      wave.addEventListener("pointermove", paint);
+      wave.addEventListener("pointerup", finish);
+      wave.addEventListener("pointercancel", finish);
+    });
+    messageScroll?.addEventListener("keydown", event => {
+      const wave = event.target.closest("[data-audio-wave]");
+      if (!wave) return;
+      const player = wave.closest("[data-audio-player]");
+      if (!player) return;
+      if (event.key === " " || event.key === "Enter") {
+        event.preventDefault();
+        toggleAudioPlayer(player);
+        return;
+      }
+      let delta = 0;
+      if (event.key === "ArrowRight" || event.key === "ArrowUp") delta = 5;
+      else if (event.key === "ArrowLeft" || event.key === "ArrowDown") delta = -5;
+      else if (event.key === "Home") delta = -Infinity;
+      else if (event.key === "End") delta = Infinity;
+      else return;
+      event.preventDefault();
+      const c = ensureAudioController(player);
+      if (!c) return;
+      const duration = Number.isFinite(c.audio.duration) && c.audio.duration > 0 ? c.audio.duration : c.duration;
+      if (!duration) return;
+      const base = c.pendingSeekRatio != null ? c.pendingSeekRatio * duration : c.audio.currentTime;
+      const next = delta === -Infinity ? 0 : delta === Infinity ? duration : Math.min(duration, Math.max(0, base + delta));
+      seekAudioTo(c, next / duration);
+    });
     messageScroll?.addEventListener("click", async event => {
+      const audioToggle = event.target.closest("[data-audio-toggle]");
+      if (audioToggle) {
+        event.preventDefault();
+        const player = audioToggle.closest("[data-audio-player]");
+        if (player) toggleAudioPlayer(player);
+        return;
+      }
+      const audioSpeed = event.target.closest("[data-audio-speed]");
+      if (audioSpeed) {
+        event.preventDefault();
+        const player = audioSpeed.closest("[data-audio-player]");
+        if (player) cycleAudioSpeed(player);
+        return;
+      }
       const mediaTarget = event.target.closest("[data-media-kind]");
       if (mediaTarget) {
         event.preventDefault();
         if (suppressMediaClick) { suppressMediaClick = false; return; }
+        if (mediaTarget.dataset.mediaKind === "sticker") {
+          if (showMessageMediaActions(mediaTarget)) return;
+        }
         showMessageMediaPreview(mediaTarget);
         return;
       }
@@ -1538,7 +2198,11 @@
       const button = event.target.closest("[data-save-sticker-url]");
       if (!button || button.disabled) return;
       button.disabled = true;
-      try { await saveIncomingSticker(button.dataset.saveStickerUrl, button.dataset.saveStickerName); button.textContent = "✓ Saved"; }
+      try {
+        const chosen = await promptStickerName({ title: "Save sticker", confirmLabel: "Save", defaultName: String(button.dataset.saveStickerName || "").replace(/\.[a-z0-9]{2,5}$/i, "").trim() });
+        if (!chosen) { button.disabled = false; return; }
+        await saveIncomingSticker(button.dataset.saveStickerUrl, chosen); button.textContent = "✓ Saved";
+      }
       catch (error) { toast(error.message || "Could not save this sticker.", "error"); button.disabled = false; }
     });
     const handleMedia = event => {
@@ -1584,70 +2248,217 @@
         recorder.start(); button.classList.add("recording"); button.title="Tap to stop recording";
       } catch (_) { toast("Microphone permission was not granted.", "error"); }
     });
+    setupBubbleGestures(messageScroll, chat);
     syncSend();
   }
 
-  let assistantComposerPlaceholder = null;
-
-  function renderAssistantDock() {
-    const nav = $(".bottom-nav");
-    const form = $("#assistant-form");
-    if (!nav || !form) return;
-    if (!assistantComposerPlaceholder) {
-      assistantComposerPlaceholder = document.createComment("assistant composer position");
-      form.parentNode.insertBefore(assistantComposerPlaceholder, form);
-    }
-    nav.classList.remove("chat-composer-dock");
-    nav.classList.add("assistant-composer-dock");
-    nav.setAttribute("aria-label", "AI assistant message composer");
-    nav.replaceChildren(form);
-    const back = document.createElement("button");
-    back.type = "button";
-    back.className = "assistant-dock-back";
-    back.setAttribute("aria-label", "Back to navigation");
-    back.title = "Back to chats";
-    back.innerHTML = iconSvg("chevron-left");
-    back.addEventListener("click", () => navigate("chats"));
-    nav.prepend(back);
-    form.classList.add("assistant-nav-form");
-    $("#assistant-input")?.setAttribute("placeholder", "Message ClawLink Assistant");
-    syncAssistantComposer();
+  // WhatsApp-style message gestures: swipe a bubble right to reply, long-press
+  // it to open the action sheet (reactions, reply, copy, delete).
+  function setupBubbleGestures(messageScroll, chat) {
+    if (!messageScroll) return;
+    let gesture = null;
+    const LONG_PRESS_MS = 460;
+    const SWIPE_START = 9;
+    const SWIPE_REPLY_AT = 58;
+    const MOVE_CANCEL = 10;
+    const findMessage = (row) => {
+      const id = row?.dataset?.messageId;
+      if (!id) return null;
+      return (state.messages[chat.id] || []).find((message) => String(message.id) === String(id)) || null;
+    };
+    const resetBubble = (g) => {
+      if (!g) return;
+      g.bubble.style.transform = "";
+      g.bubble.classList.remove("is-swiping");
+      g.row.classList.remove("swipe-reply-active");
+      g.row.style.removeProperty("--swipe-reply");
+    };
+    const cancelGesture = () => {
+      if (!gesture) return;
+      clearTimeout(gesture.timer);
+      resetBubble(gesture);
+      gesture = null;
+    };
+    messageScroll.addEventListener("pointerdown", (event) => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      if (gesture) return;
+      const bubble = event.target.closest(".message-bubble");
+      if (!bubble) return;
+      if (event.target.closest("[data-audio-wave], [data-audio-toggle], [data-audio-speed], [data-media-kind], button, a, input, textarea, select")) return;
+      const row = bubble.closest(".message-row");
+      if (!row || !row.dataset.messageId) return;
+      const g = { bubble, row, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, dragging: false, fired: false, timer: 0 };
+      gesture = g;
+      g.timer = window.setTimeout(() => {
+        if (gesture !== g || g.dragging) return;
+        g.fired = true;
+        const message = findMessage(row);
+        resetBubble(g);
+        gesture = null;
+        if (message) openMessageActions(message, chat);
+      }, LONG_PRESS_MS);
+    });
+    messageScroll.addEventListener("pointermove", (event) => {
+      const g = gesture;
+      if (!g || event.pointerId !== g.pointerId) return;
+      const dx = event.clientX - g.startX;
+      const dy = event.clientY - g.startY;
+      if (!g.dragging) {
+        if (Math.abs(dy) > MOVE_CANCEL && Math.abs(dy) >= Math.abs(dx)) { cancelGesture(); return; }
+        if (dx > SWIPE_START && dx > Math.abs(dy) * 1.35) {
+          g.dragging = true;
+          clearTimeout(g.timer);
+          g.bubble.classList.add("is-swiping");
+          g.row.classList.add("swipe-reply-active");
+        } else if (dx < -SWIPE_START && Math.abs(dx) > Math.abs(dy) * 1.35) {
+          cancelGesture();
+          return;
+        }
+      }
+      if (!g.dragging) return;
+      const pull = Math.min(dx * 0.55, 82);
+      g.bubble.style.transform = `translateX(${Math.max(0, pull)}px)`;
+      g.row.style.setProperty("--swipe-reply", Math.min(1, Math.max(0, dx / SWIPE_REPLY_AT)).toFixed(2));
+    });
+    const finish = (event) => {
+      const g = gesture;
+      if (!g || event.pointerId !== g.pointerId) return;
+      clearTimeout(g.timer);
+      const dx = event.clientX - g.startX;
+      const reply = g.dragging && dx >= SWIPE_REPLY_AT && event.type !== "pointercancel";
+      const message = reply ? findMessage(g.row) : null;
+      resetBubble(g);
+      gesture = null;
+      if (message) setReplyTarget(chat, message);
+    };
+    messageScroll.addEventListener("pointerup", finish);
+    messageScroll.addEventListener("pointercancel", finish);
+    messageScroll.addEventListener("scroll", () => { if (gesture && !gesture.dragging) cancelGesture(); }, { passive: true });
   }
 
-  function restoreAssistantComposer() {
-    const form = $("#assistant-form");
-    if (!form || !assistantComposerPlaceholder?.parentNode) return;
-    assistantComposerPlaceholder.parentNode.insertBefore(form, assistantComposerPlaceholder);
-    assistantComposerPlaceholder.remove();
-    assistantComposerPlaceholder = null;
-    form.classList.remove("assistant-nav-form");
-    const nav = $(".bottom-nav");
-    nav?.classList.remove("assistant-composer-dock");
+  function updateReplyBar(chatId) {
+    const bar = $("#chat-reply-bar");
+    if (!bar) return;
+    const target = state.replyTo && (!chatId || state.replyTo.chatId === chatId) ? state.replyTo : null;
+    if (!target) { bar.hidden = true; return; }
+    bar.hidden = false;
+    const name = $("#chat-reply-name");
+    const text = $("#chat-reply-text");
+    if (name) name.textContent = target.sender || "Replying";
+    if (text) text.textContent = target.body || "";
+  }
+
+  function setReplyTarget(chat, message) {
+    if (!chat || !message) return;
+    const body = String(message.body || "").trim() || MEDIA_MESSAGE_LABELS[message.type] || "Message";
+    state.replyTo = {
+      chatId: chat.id,
+      messageId: String(message.id || ""),
+      sender: message.fromMe ? "You" : String(message.sender || "Message"),
+      body: body.slice(0, 180),
+    };
+    updateReplyBar(chat.id);
+    if (navigator.vibrate) { try { navigator.vibrate(8); } catch (_) {} }
+    const input = $("#chat-input");
+    if (input) input.focus({ preventScroll: true });
+  }
+
+  function clearReplyTarget(chatId) {
+    if (chatId && state.replyTo && state.replyTo.chatId !== chatId) return;
+    state.replyTo = null;
+    updateReplyBar(chatId);
+  }
+
+  function openMessageActions(message, chat) {
+    if (!message || !chat) return;
+    const bodyText = String(message.body || "").trim();
+    const label = MEDIA_MESSAGE_LABELS[message.type] || "Message";
+    const preview = (bodyText || label).slice(0, 160);
+    const current = String(message.reaction || "");
+    const canReact = Boolean(bridge && message.id && !String(message.id).startsWith("local-"));
+    const canDelete = Boolean(bridge && message.id && !String(message.id).startsWith("local-"));
+    const quick = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+    if (navigator.vibrate) { try { navigator.vibrate(12); } catch (_) {} }
+    openModal(`<div class="menu-sheet-handle" aria-hidden="true"></div>
+      ${canReact ? `<div class="reaction-strip" role="group" aria-label="React to this message">${quick.map((emoji) => `<button type="button" class="reaction-pick${current === emoji ? " is-active" : ""}" data-react-emoji="${emoji}" aria-label="React with ${emoji}">${emoji}</button>`).join("")}${current ? `<button type="button" class="reaction-pick reaction-clear" data-react-emoji="" aria-label="Remove reaction">${iconSvg("x")}</button>` : ""}</div>` : ""}
+      <div class="message-action-preview"><b>${esc(message.fromMe ? "You" : (message.sender || "Message"))}</b><span>${esc(preview)}</span></div>
+      <div class="overflow-menu-list menu-sheet-list message-action-list">
+        <button type="button" data-message-action="reply">${iconSvg("reply")}<span><b>Reply</b><small>Quote this message in your reply</small></span></button>
+        ${bodyText ? `<button type="button" data-message-action="copy">${iconSvg("copy")}<span><b>Copy text</b><small>Copy the message to the clipboard</small></span></button>` : ""}
+        ${canDelete ? `<button type="button" data-message-action="delete" class="menu-danger">${iconSvg("trash")}<span><b>Delete message</b><small>Remove it from ClawLink on this device</small></span></button>` : ""}
+      </div>`, "menu-sheet");
+    $$("[data-react-emoji]").forEach((button) => button.addEventListener("click", () => {
+      const emoji = button.dataset.reactEmoji || "";
+      const next = emoji === current ? "" : emoji;
+      closeModal();
+      if (!bridge) { toast("Reactions are available in the Android app.", "error"); return; }
+      const ok = nativeCall("react", chat.id, String(message.id), next);
+      if (ok === null || ok === false || ok === "false") { toast("Could not send that reaction.", "error"); return; }
+      message.reaction = next;
+      updateVisibleConversationMessages();
+    }));
+    $$("[data-message-action]").forEach((button) => button.addEventListener("click", async () => {
+      const action = button.dataset.messageAction;
+      closeModal();
+      if (action === "reply") {
+        setReplyTarget(chat, message);
+      } else if (action === "copy") {
+        try { await navigator.clipboard.writeText(bodyText); toast("Message text copied."); }
+        catch (_) {
+          try {
+            const helper = document.createElement("textarea");
+            helper.value = bodyText; helper.style.position = "fixed"; helper.style.opacity = "0";
+            document.body.appendChild(helper); helper.select(); document.execCommand("copy"); helper.remove();
+          } catch (__) { toast("Could not copy the message text.", "error"); }
+        }
+      } else if (action === "delete") {
+        const raw = nativeCall("deleteMessage", chat.id, String(message.id));
+        if (raw === null || raw === false || raw === "false") { toast("Could not delete that message.", "error"); return; }
+        state.messages[chat.id] = (state.messages[chat.id] || []).filter((item) => String(item.id) !== String(message.id));
+        updateVisibleConversationMessages();
+        loadSnapshot();
+        renderChats();
+      }
+    }));
   }
 
   function restoreBottomNav() {
-    const nav=$(".bottom-nav"); if(!nav) return;
-    nav.classList.remove("chat-composer-dock", "assistant-composer-dock", "ai-active");
-    restoreAssistantComposer();
-    nav.setAttribute("aria-label","Primary navigation");
-    nav.innerHTML=`
-      <button class="active" data-page-link="chats" aria-current="page"><span data-icon="chat"></span><span>Chats</span><i id="bottom-unread"></i></button>
-      <button data-page-link="assistant"><span data-icon="assistant"></span><span>Assistant</span></button>
-      <button data-page-link="whatsapp"><span data-icon="whatsapp"></span><span>WhatsApp</span></button>
-      <button data-page-link="settings"><span data-icon="settings"></span><span>Settings</span></button>`;
-    hydrateIcons(nav);
+    const nav = $(".bottom-nav");
+    homeAssistantComposer();
+    if (nav) {
+      const docked = nav.classList.contains("chat-composer-dock") || nav.classList.contains("assistant-composer-dock");
+      if (docked && bottomNavTemplate) {
+        nav.innerHTML = bottomNavTemplate;
+        hydrateIcons(nav);
+      }
+      nav.classList.remove("chat-composer-dock", "assistant-composer-dock", "ai-active", "composer-expanded");
+      nav.setAttribute("aria-label", "Primary navigation");
+      nav.hidden = false;
+    }
+    $("#app-shell")?.classList.remove("chat-open", "assistant-chat-open");
   }
 
   function closeConversation() {
     stopAssistantTypingSound();
-    chatIncinerator.stop();
+    clearReplyTarget();
+    $("#sticker-picker")?.remove();
+    chatEdgeLight.stop();
     $("#page-chats").classList.remove("chat-open");
     $(".app-shell")?.classList.remove("chat-open");
     if (isMobileLayout()) {
       restoreBottomNav();
       state.selectedId = null;
-      renderChats();
+      // Keep the already-rendered chat rows in place while a conversation is
+      // open. Rebuilding a large list on every return caused a blank pause.
+      // Chat/message sync handlers already refresh the list when its data changes.
+      const list = $("#chat-list");
+      if (list?.children.length) {
+        $$(".chat-row", list).forEach(row => row.classList.remove("selected"));
+      } else {
+        renderChats();
+      }
       renderConversation();
+      updateUnread();
     }
     nativeCall("setChatWallpaper", "");
     syncSystemBarIcons();
@@ -1670,7 +2481,9 @@
     const text = String(input?.value || "").trim();
     if (!text) { input?.focus(); return; }
     if (bridge) {
-      const raw = nativeCall("sendMessage", chat.id, text);
+      const replyTarget = state.replyTo && state.replyTo.chatId === chat.id ? state.replyTo : null;
+      const quotedId = replyTarget?.messageId || null;
+      const raw = quotedId ? nativeCall("sendMessage", chat.id, text, quotedId) : nativeCall("sendMessage", chat.id, text);
       const result = parseJson(raw, null);
       if (!result || result.error) {
         toast(result?.error || "Could not send that message.", "error");
@@ -1678,7 +2491,8 @@
       }
       state.composerDrafts[chat.id] = "";
       state.messages[chat.id] = state.messages[chat.id] || [];
-      state.messages[chat.id].push({ id: `local-${result.requestId}`, body: text, sender: "Me", timestamp: Date.now(), fromMe: true, type: "chat", pending: true });
+      state.messages[chat.id].push({ id: `local-${result.requestId}`, body: text, sender: "Me", timestamp: Date.now(), fromMe: true, type: "chat", pending: true, quotedId: quotedId || "", quotedBody: replyTarget?.body || "", quotedSender: replyTarget?.sender || "" });
+      if (replyTarget) clearReplyTarget(chat.id);
       chat.lastMessage = text;
       chat.timestamp = Date.now();
       renderChats();
@@ -1760,38 +2574,70 @@
     return out.join('');
   }
 
-  function setAssistantOrbState(nextState, label) {
-    const stage = $("#assistant-orb-stage");
-    const status = $("#assistant-orb-status");
-    if (!stage) return;
-    stage.dataset.state = nextState;
-    if (status) status.textContent = label || ({ idle: "Ready when you are", listening: "Listening to your thoughts", thinking: "Thinking through it", responding: "Putting it together", paused: "AI is paused" }[nextState] || "Ready when you are");
-  }
 
   function renderAssistant() {
     const content = $("#assistant-content");
     if (!content) return;
     const renderKey = JSON.stringify(state.assistant.map(m => [m.role, m.body, m.timestamp, m.fromMe]));
-    const page = $("#page-assistant");
-    if (page) page.classList.toggle("assistant-has-history", state.assistant.length > 0);
-    if (state.settings.aiEnabled === false) setAssistantOrbState("paused");
-    else if (state.assistantLoading) setAssistantOrbState("thinking");
-    else setAssistantOrbState("idle");
-    if (content.dataset.renderKey === renderKey) return;
-    const scroll = $("#assistant-scroll");
-    const wasNearBottom = !scroll || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 100;
-    content.dataset.renderKey = renderKey;
-    if (!state.assistant.length) {
-      content.innerHTML = `<div class="assistant-welcome"><span class="assistant-welcome-kicker">YOUR AI WORKSPACE</span><h2>What’s on your mind?</h2><p>Think out loud, explore an idea, or get help with the next thing you need to do.</p></div>`;
-      hydrateIcons(content);
-      return;
+    if (content.dataset.renderKey !== renderKey) {
+      const scroll = $("#assistant-scroll");
+      const wasNearBottom = !scroll || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 100;
+      content.dataset.renderKey = renderKey;
+      let lastAssistantDay = "";
+      content.innerHTML = state.assistant.map(message => {
+        const own = message.role === "user" || message.fromMe;
+        const body = own ? esc(message.body) : assistantMarkdown(message.body);
+        const day = dayLabel(message.timestamp);
+        const divider = day !== lastAssistantDay ? `<div class="day-divider"><span>${esc(day)}</span></div>` : "";
+        lastAssistantDay = day;
+        const receipt = own ? `<span class="message-status is-delivered" role="img" aria-label="Sent to assistant" title="Sent"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 12 4 4L16 6"/><path d="m11 14 2 2L23 6"/></svg></span>` : "";
+        return `${divider}<div class="message-row ${own ? "own" : ""}"><div class="message-bubble"><div class="message-text">${body}</div><div class="message-meta"><span>${esc(fullTime(message.timestamp))}</span>${receipt}</div></div></div>`;
+      }).join("");
+      if (scroll && wasNearBottom) scroll.scrollTop = scroll.scrollHeight;
     }
-    content.innerHTML = state.assistant.map((message) => {
-      const own = message.role === "user" || message.fromMe;
-      const body = own ? esc(message.body) : assistantMarkdown(message.body);
-      return `<div class="assistant-message ${own ? "user" : ""}">${own ? "" : `<span class="assistant-logo">${iconSvg("sparkles")}</span>`}<div class="assistant-message-bubble"><div class="assistant-message-content">${body}</div>${own ? "" : `<button type="button" class="assistant-copy-message" data-copy-assistant="${esc(message.body)}" aria-label="Copy response">Copy</button>`}<span class="assistant-message-time">${esc(fullTime(message.timestamp))}</span></div></div>`;
-    }).join("");
-    if (scroll && wasNearBottom) scroll.scrollTop = scroll.scrollHeight;
+    renderAssistantDock();
+    applyWallpaperToConversation($("#page-assistant"), true);
+  }
+
+  // The Assistant keeps the primary bottom navigation fully visible. Its
+  // composer is a separate, solid dock inside the assistant page, directly
+  // above the floating navigation bar.
+  function renderAssistantDock() {
+    const page = $("#page-assistant");
+    const nav = $(".bottom-nav");
+    const form = $("#assistant-form");
+    if (!page || !nav || !form) return;
+    const active = state.page === "assistant" && page.classList.contains("active");
+    if (active) {
+      if (form.parentElement !== page || (nav.classList.contains("assistant-composer-dock") || nav.classList.contains("chat-composer-dock"))) {
+        if (bottomNavTemplate && (nav.classList.contains("assistant-composer-dock") || nav.classList.contains("chat-composer-dock"))) {
+          nav.innerHTML = bottomNavTemplate;
+          hydrateIcons(nav);
+          nav.classList.remove("assistant-composer-dock", "chat-composer-dock", "ai-active", "composer-expanded");
+          nav.setAttribute("aria-label", "Primary navigation");
+        }
+      }
+      homeAssistantComposer();
+      // Keep the DOM order explicit: transcript, attachments, composer.
+      const scroll = $("#assistant-scroll");
+      const tray = $("#assistant-attachments");
+      if (scroll && scroll.parentElement === page) {
+        if (tray) page.appendChild(tray);
+        page.appendChild(form);
+      }
+      nav.hidden = true;
+      form.hidden = false;
+      $("#app-shell")?.classList.add("assistant-chat-open");
+      renderAssistantAttachments();
+      syncAssistantComposer();
+      hydrateIcons(form);
+      if (tray) hydrateIcons(tray);
+      assistantEdgeLight.start();
+    } else {
+      homeAssistantComposer();
+      assistantEdgeLight.stop();
+      $("#app-shell")?.classList.remove("assistant-chat-open");
+    }
   }
 
   function renderAssistantAttachments() {
@@ -1807,22 +2653,23 @@
 
   function syncAssistantComposer() {
     const input = $("#assistant-input");
-    const nav = $(".bottom-nav.assistant-composer-dock");
     const hasText = Boolean(input?.value.trim());
     const hasFiles = assistantAttachments.length > 0;
-    $("#assistant-send").hidden = !(hasText || hasFiles);
-    $("#assistant-mic").hidden = hasText || hasFiles;
-    if (input && nav) {
-      // Match the WhatsApp composer: keep one compact row until the draft
-      // wraps, then give the text field its own full-width row above controls.
-      input.style.setProperty("height", "auto", "important");
-      const naturalHeight = input.scrollHeight;
-      const expanded = naturalHeight > 42;
-      nav.classList.toggle("assistant-composer-expanded", expanded);
-      const maxHeight = Math.min(136, Math.max(96, Math.floor(window.innerHeight * 0.22)));
-      input.style.setProperty("height", Math.min(naturalHeight, maxHeight) + "px", "important");
-      input.style.setProperty("overflow-y", naturalHeight > maxHeight ? "auto" : "hidden", "important");
-    }
+    const send = $("#assistant-send"), mic = $("#assistant-mic");
+    if (send) send.hidden = !(hasText || hasFiles);
+    if (mic) mic.hidden = hasText || hasFiles;
+    if (!input) return;
+    const nav = input.closest(".bottom-nav.assistant-composer-dock");
+    const wasExpanded = Boolean(nav?.classList.contains("composer-expanded"));
+    if (wasExpanded) nav.classList.remove("composer-expanded");
+    input.style.height = "auto";
+    const compactHeight = input.scrollHeight;
+    if (nav) nav.classList.toggle("composer-expanded", compactHeight > 42);
+    input.style.height = "auto";
+    const maxHeight = Math.min(136, Math.max(96, Math.floor(window.innerHeight * .22)));
+    const contentHeight = input.scrollHeight;
+    input.style.setProperty("height", Math.min(contentHeight, maxHeight) + "px", "important");
+    input.style.overflowY = contentHeight > maxHeight ? "auto" : "hidden";
   }
 
   function addAssistantFiles(fileList) {
@@ -1856,23 +2703,50 @@
 
   function askAssistant(text) {
     if (state.settings.aiEnabled === false) { toast("AI is paused globally. Turn it on from AI controls.", "error"); return; }
-    const clean = text.trim();
+    const clean = String(text || "").trim();
     if ((!clean && !assistantAttachments.length) || state.assistantLoading) return;
     state.assistantLoading = true;
-    setAssistantOrbState("thinking", "Thinking through it");
-    const attachments = assistantAttachments.splice(0);
-    const display = clean || (attachments.length ? "Please review the attached file(s)." : "");
-    state.assistant.push({ role: "user", body: display + (attachments.length ? " [" + attachments.map(file => file.name).join(", ") + "]" : ""), timestamp: Date.now() });
-    playAssistantSample("send"); stopAssistantTypingSound(); renderAssistant();
-    $("#assistant-input").value = ""; $("#assistant-input").style.height = "auto";
-    renderAssistantAttachments(); syncAssistantComposer();
+    const attachments = assistantAttachments.slice();
     const requestId = uid();
+    if (pendingAssistantRequest?.watchdog) clearTimeout(pendingAssistantRequest.watchdog);
+    const display = clean || (attachments.length ? "Please review the attached file(s)." : "");
+    const optimisticMessage = { role: "user", body: display + (attachments.length ? " [" + attachments.map(file => file.name).join(", ") + "]" : ""), timestamp: Date.now() };
+    const discardOptimistic = () => {
+      const index = state.assistant.indexOf(optimisticMessage);
+      if (index >= 0) state.assistant.splice(index, 1);
+    };
+    pendingAssistantRequest = {
+      requestId, text: clean, attachments, message: optimisticMessage, discardOptimistic,
+      watchdog: setTimeout(() => {
+        if (!pendingAssistantRequest || pendingAssistantRequest.requestId !== requestId) return;
+        state.assistantLoading = false;
+        pendingAssistantRequest = null;
+        stopAssistantTypingSound();
+        discardOptimistic();
+        renderAssistant();
+        toast("The AI request timed out. Your draft has been kept; check the provider connection and retry.", "error");
+        syncAssistantComposer();
+      }, 140000)
+    };
+    state.assistant.push(optimisticMessage);
+    playAssistantSample("send"); stopAssistantTypingSound(); renderAssistant();
+    // Keep the draft and attachments until the native AI request confirms success.
+    syncAssistantComposer();
     if (bridge) {
-      nativeCall("askAssistant", clean, "", requestId, JSON.stringify(attachments));
+      try {
+        nativeCall("askAssistant", clean, "", requestId, JSON.stringify(attachments));
+      } catch (error) {
+        state.assistantLoading = false;
+        pendingAssistantRequest = null;
+        discardOptimistic();
+        renderAssistant();
+        toast("Could not start the AI request. Your message is still in the composer.", "error");
+      }
     } else {
       setTimeout(() => {
-        state.assistantLoading = false; setAssistantOrbState("idle"); stopAssistantTypingSound(); playAssistantSample("reply");
-        state.assistant.push({ role:"assistant", body:"Files can be processed in the Android app when an AI provider is configured.", timestamp:Date.now() }); renderAssistant();
+        state.assistantLoading = false; stopAssistantTypingSound(); playAssistantSample("reply");
+        state.assistant.push({ role:"assistant", body:"The AI bridge is unavailable in this preview. Open Clawlink on your phone to use the configured provider.", timestamp:Date.now() }); renderAssistant();
+        pendingAssistantRequest = null;
       }, 850);
     }
   }
@@ -2018,7 +2892,7 @@
     document.addEventListener("touchstart", event => {
       if (event.touches.length !== 1 || gesture) return;
       const target = event.target;
-      if (target.closest("input,textarea,select,[contenteditable=\"true\"],[role=\"dialog\"],[data-no-swipe],video,audio,.modal-backdrop,.sheet-overlay,.sticker-picker-backdrop")) return;
+      if (target.closest("input,textarea,select,[contenteditable=\"true\"],[role=\"dialog\"],[data-no-swipe],video,audio,.modal-backdrop,.sheet-overlay,.sticker-picker-backdrop,.message-bubble")) return;
       const now = performance.now();
       gesture = { x: event.touches[0].clientX, y: event.touches[0].clientY, at: now, lastX: event.touches[0].clientX, lastAt: now, velocity: 0, dx: 0, direction: null, current: null, next: null };
     }, { passive: true, capture: true });
@@ -2105,7 +2979,8 @@
   }
 
   function navigate(page) {
-    if (state.page === "assistant" && page !== "assistant") restoreBottomNav();
+    $("#sticker-picker")?.remove();
+    if (state.page === "assistant" && page !== "assistant") { restoreBottomNav(); $("#app-shell")?.classList.remove("chat-open", "assistant-chat-open"); const pane=$("#page-assistant"); pane?.querySelectorAll(":scope > .chat-wallpaper-video, :scope > .wallpaper-video-audio-toggle").forEach(node=>node.remove()); pane?.style.removeProperty("background-image"); }
     // Leaving the Chats tab while a conversation is open must restore the
     // app chrome (dock, canvas and system-bar icon mode) before switching.
     if (page !== "chats" && $("#page-chats")?.classList.contains("chat-open")) {
@@ -2113,6 +2988,8 @@
     }
     if (page !== "chats" || !$("#page-chats")?.classList.contains("chat-open")) {
       nativeCall("setChatWallpaper", "");
+      // Restore status-bar icon contrast for the app canvas after a wallpaper.
+      syncSystemBarIcons();
     }
     const pageOrder = ["chats", "assistant", "whatsapp", "settings"];
     const previousPageIndex = Math.max(0, pageOrder.indexOf(state.page));
@@ -2133,7 +3010,8 @@
       if (active) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
     });
     if (page === "settings") populateSettings();
-    if (page === "assistant") { renderAssistant(); if (isMobileLayout()) renderAssistantDock(); }
+    if (page !== "assistant" && isMobileLayout() && !$("#page-chats")?.classList.contains("chat-open")) { restoreBottomNav(); $("#app-shell")?.classList.remove("assistant-chat-open"); }
+    if (page === "assistant") { renderAssistant(); }
     if (page === "chats") renderChats();
     if (page === "whatsapp") renderConnectionPage();
     if (isMobileLayout()) {
@@ -2192,7 +3070,8 @@
     populateArchiveSettings();
     // Reflect each sound setting on its speaker button: accent when enabled, normal surface when disabled.
     $$("[data-sound-preview]").forEach(button => {
-      const enabled = Boolean(state.settings[button.dataset.soundPreview === "sent" ? "sentSound" : "messageSound"]);
+      const key = button.dataset.soundPreview === "sent" ? "sentSound" : button.dataset.soundPreview === "vibration" ? "vibration" : "messageSound";
+      const enabled = Boolean(state.settings[key]);
       button.classList.toggle("is-on", enabled);
       button.setAttribute("aria-pressed", String(enabled));
     });
@@ -2319,7 +3198,7 @@
   }
 
   function openQuickReplyPicker(chat) {
-    if (!state.quickReplies.length) { toast("Add a quick reply in Settings → Automation first."); return; }
+    if (!state.quickReplies.length) { toast("Add a quick reply in Settings → Automation first.", "warning"); return; }
     openModal(`<div class="modal-header"><div><h2>Quick replies</h2><p>Choose a saved snippet to place in this chat’s composer.</p></div><button class="icon-button" data-modal-close aria-label="Close">${iconSvg("x")}</button></div>
       <div class="quick-picker-list">${state.quickReplies.map((item) => `<button class="quick-picker-item" data-quick-use="${Number(item.id)}"><b>${esc(item.title || "Quick reply")}</b><small>${esc(item.body)}</small></button>`).join("")}</div>`);
     $$('[data-quick-use]').forEach((button) => button.addEventListener("click", () => {
@@ -2566,14 +3445,14 @@
   function openWallpaperPicker(chatId) {
     const cards = WALLPAPER_ASSETS.map((item) => `
       <button class="wallpaper-choice" type="button" data-wallpaper-choice="${esc(item.file)}">
-        <img src="wallpapers/${esc(item.file)}" alt="" loading="lazy">
+        <img src="wallpapers/previews/${esc(item.file).replace(/\.[^.]+$/, ".jpg")}" alt="" loading="lazy" decoding="async" fetchpriority="low">
         <span>${esc(item.label)}</span>
       </button>`).join("");
     const videoCards = WALLPAPER_VIDEO_ASSETS.map((item) => {
       const preview = item.file.replace(/\.mp4$/i, ".jpg");
       return `
         <button class="wallpaper-choice video-wallpaper-choice" type="button" data-wallpaper-video-choice="${esc(item.file)}">
-          <img src="wallpapers/video-previews/${esc(preview)}" alt="" loading="lazy">
+          <img src="wallpapers/video-previews/${esc(preview)}" alt="" loading="lazy" decoding="async" fetchpriority="low">
           <span>${esc(item.label)} <small>· Video</small></span>
         </button>`;
     }).join("");
@@ -2608,16 +3487,17 @@
     return promise;
   }
 
-  function applyWallpaperToConversation() {
-    const pane = $("#conversation-pane");
+  function applyWallpaperToConversation(targetPane = $("#conversation-pane"), isAssistant = false) {
+    const pane = targetPane;
     const shell = $("#app-shell");
     // A selected chat can remain cached after closing it on desktop. Only tint
     // Android's system bar while the conversation view is actually visible.
-    if (!$("#page-chats")?.classList.contains("chat-open")) {
+    if (!isAssistant && !$("#page-chats")?.classList.contains("chat-open")) {
       nativeCall("setChatWallpaper", "");
+      syncSystemBarIcons();
       return;
     }
-    const chatId = state.selectedId || "";
+    const chatId = isAssistant ? "clawlink-assistant" : (state.selectedId || "");
     const asset = localStorage.getItem("clawlink-global-chat-wallpaper") || state.wallpaperAsset || "default-chat.jpg";
     state.wallpaperAsset = asset;
     const videoFile = asset.startsWith("video:") ? asset.slice(6) : "";
@@ -2689,7 +3569,7 @@
       layer.style.backgroundRepeat = "no-repeat";
       layer.dataset.wallpaper = asset;
     }
-    const scroll = $("#message-scroll");
+    const scroll = pane?.querySelector(".message-scroll");
     if (scroll) {
       scroll.style.backgroundImage = "none";
       scroll.style.backgroundColor = "transparent";
@@ -2751,7 +3631,7 @@
     $("#local-sync-folder").addEventListener("click", () => nativeCall("chooseArchiveFolder"));
     $("#local-sync-enabled").addEventListener("change", async e => {
       const status = parseJson(nativeCall("getArchiveStatus"), {});
-      if (e.target.checked && !status.localSelected) { e.target.checked = false; toast("Choose an archive folder first."); nativeCall("chooseArchiveFolder"); return; }
+      if (e.target.checked && !status.localSelected) { e.target.checked = false; toast("Choose an archive folder first.", "warning"); nativeCall("chooseArchiveFolder"); return; }
       updateSettings({ localArchiveEnabled: e.target.checked }); populateArchiveSettings();
     });
     $("#obsidian-test").addEventListener("click", () => {
@@ -2778,7 +3658,7 @@
     });
     $("#obsidian-sync-enabled").addEventListener("change", async e => {
       const configured = state.settings.obsidianBaseUrl && state.settings.hasObsidianApiKey;
-      if (e.target.checked && !configured) { e.target.checked = false; toast("Configure and test Obsidian first."); return; }
+      if (e.target.checked && !configured) { e.target.checked = false; toast("Configure and test Obsidian first.", "warning"); return; }
       updateSettings({ obsidianEnabled: e.target.checked }); populateArchiveSettings();
     });
     $("#archive-interval").addEventListener("change", e => updateSettings({ archiveIntervalSec: Number(e.target.value) }));
@@ -3041,15 +3921,20 @@
       const lines = payload.messages.map((m) => `[${new Date(Number(m.timestamp) || Date.now()).toLocaleString()}] ${m.fromMe ? "You" : (m.sender || chat.name)}: ${m.body || `[${m.type || "attachment"}]`}`);
       downloadText(`${safe}-chat.txt`, `${chat.name}\n${"=".repeat(chat.name.length)}\n\n${lines.join("\n")}`, "text/plain");
     }
-    if (!bridge) toast("Your browser download should now be available.");
+    if (!bridge) toast("Your browser download should now be available.", "warning");
   }
 
   function openChatMenu(chatId) {
     const chat = state.chats.find((item) => item.id === chatId); if (!chat) return;
     const muted = Boolean(chat.muted);
-    openModal(`<div class="modal-header"><div><h2>${esc(chat.name)}</h2><p>Conversation options</p></div><button class="icon-button" data-modal-close aria-label="Close">${iconSvg("x")}</button></div>
-      <div class="overflow-menu-list">
-        <div class="overflow-menu-section"><b>Read aloud</b><small>Voice controls for this conversation.</small></div>
+    openModal(`<div class="menu-sheet-handle" aria-hidden="true"></div>
+      <div class="menu-sheet-head">
+        <span class="menu-sheet-identity" style="--menu-avatar:${avatarColor(chat.name)}" aria-hidden="true">${esc(initials(chat.name))}</span>
+        <div class="menu-sheet-title"><h2>${esc(chat.name)}</h2><p>Conversation options</p></div>
+        <button class="icon-button menu-sheet-close" data-modal-close aria-label="Close">${iconSvg("x")}</button>
+      </div>
+      <div class="overflow-menu-list menu-sheet-list">
+        <div class="overflow-menu-section menu-sheet-section"><b>Read aloud</b><small>Voice controls for this conversation.</small></div>
         <button data-chat-action="read-aloud">${iconSvg("volume")}<span><b>Read unread messages</b><small>Play unread messages in order</small></span></button>
         <button data-chat-action="pause-narration">${iconSvg("pause")}<span><b>Pause reading</b><small>Pause the current narration</small></span></button>
         <button data-chat-action="resume-narration">${iconSvg("play")}<span><b>Resume reading</b><small>Continue the narration queue</small></span></button>
@@ -3059,13 +3944,13 @@
         <button data-chat-action="export-txt">${iconSvg("download")}<span><b>Export chat</b><small>Save a readable text copy</small></span></button>
         <button data-chat-action="export-json">${iconSvg("file")}<span><b>Export chat data</b><small>Save messages as JSON</small></span></button>
         <button data-chat-action="import">${iconSvg("upload")}<span><b>Import chat</b><small>Load a text or ClawLink JSON export locally</small></span></button>
-        <button data-chat-action="mute">${iconSvg("moon")}<span><b>${muted ? "Unmute chat" : "Mute chat"}</b><small>Save this preference in ClawLink</small></span></button>
-        <button data-chat-action="pin">${iconSvg("check")}<span><b>${chat.pinned ? "Unpin chat" : "Pin chat"}</b><small>Keep this conversation at the top</small></span></button>
+        <button data-chat-action="mute">${iconSvg(muted ? "volume" : "moon")}<span><b>${muted ? "Unmute chat" : "Mute chat"}</b><small>Save this preference in ClawLink</small></span></button>
+        <button data-chat-action="pin">${iconSvg(chat.pinned ? "pin" : "check")}<span><b>${chat.pinned ? "Unpin chat" : "Pin chat"}</b><small>Keep this conversation at the top</small></span></button>
         <button data-chat-action="quick-replies">${iconSvg("chat")}<span><b>Quick replies</b><small>Insert a saved snippet into the message box</small></span></button>
         <button data-chat-action="wallpaper">${iconSvg("image")}<span><b>Chat wallpaper</b><small>Choose a background for all conversations</small></span></button>
-        <button data-chat-action="block">${iconSvg("shield")}<span><b>Block contact</b><small>Not yet supported inside ClawLink</small></span></button>
+        <button data-chat-action="block" class="menu-danger">${iconSvg("shield")}<span><b>Block contact</b><small>Not yet supported inside ClawLink</small></span></button>
         <button data-chat-action="ai">${iconSvg("sparkles")}<span><b>AI automation rules</b><small>Configure replies for this conversation</small></span></button>
-      </div>`);
+      </div>`, "menu-sheet");
     $$('[data-chat-action]').forEach((button) => button.addEventListener("click", () => {
       const action = button.dataset.chatAction; closeModal();
       if (action === "read-aloud") {
@@ -3140,15 +4025,22 @@
   }
 
   function openTopMenu() {
-    openModal(`<div class="modal-header"><div><h2>More options</h2><p>ClawLink</p></div><button class="icon-button" data-modal-close aria-label="Close">${iconSvg("x")}</button></div><div class="overflow-menu-list">
-      <div class="overflow-menu-section"><b>Sounds</b><small>Audio and read-aloud preferences</small></div>
-      <div class="menu-sound-row audio-master-row"><span><b>Always read all new messages</b><small>Automatically read incoming messages aloud. You can turn this off for individual chats.</small></span><label class="switch"><input type="checkbox" id="global-audio-reading" ${state.settings.alwaysReadAllMessages ? "checked" : ""}><span></span></label></div>
-      <div class="overflow-menu-divider"></div>
-      <button data-top-action="export-all">${iconSvg("download")}<span><b>Export all chats</b><small>Download your locally synced conversations</small></span></button>
-      <button data-top-action="refresh">${iconSvg("refresh")}<span><b>Refresh chats</b><small>Reload local WhatsApp sync data</small></span></button>
-      <button data-top-action="whatsapp">${iconSvg("whatsapp")}<span><b>Connection</b><small>Manage the linked session in ClawLink</small></span></button>
-      <button data-top-action="settings">${iconSvg("settings")}<span><b>Settings</b><small>Manage ClawLink preferences</small></span></button>
-    </div><div class="menu-usage-footer"><span>Time spent in ClawLink today</span><strong class="usage-timer" id="usage-timer">00:00</strong></div>`);
+    openModal(`<div class="menu-sheet-handle" aria-hidden="true"></div>
+      <div class="menu-sheet-head">
+        <span class="menu-sheet-identity menu-sheet-brand" aria-hidden="true">${iconSvg("sparkles")}</span>
+        <div class="menu-sheet-title"><h2>More options</h2><p>ClawLink</p></div>
+        <button class="icon-button menu-sheet-close" data-modal-close aria-label="Close">${iconSvg("x")}</button>
+      </div>
+      <div class="overflow-menu-list menu-sheet-list">
+        <div class="overflow-menu-section menu-sheet-section"><b>Sounds</b><small>Audio and read-aloud preferences</small></div>
+        <div class="menu-sound-row audio-master-row"><span><b>Always read all new messages</b><small>Automatically read incoming messages aloud. You can turn this off for individual chats.</small></span><label class="switch"><input type="checkbox" id="global-audio-reading" ${state.settings.alwaysReadAllMessages ? "checked" : ""}><span></span></label></div>
+        <div class="overflow-menu-divider"></div>
+        <button data-top-action="export-all">${iconSvg("download")}<span><b>Export all chats</b><small>Download your locally synced conversations</small></span></button>
+        <button data-top-action="refresh">${iconSvg("refresh")}<span><b>Refresh chats</b><small>Reload local WhatsApp sync data</small></span></button>
+        <button data-top-action="whatsapp">${iconSvg("whatsapp")}<span><b>Connection</b><small>Manage the linked session in ClawLink</small></span></button>
+        <button data-top-action="settings">${iconSvg("settings")}<span><b>Settings</b><small>Manage ClawLink preferences</small></span></button>
+      </div>
+      <div class="menu-usage-footer"><span>Time spent in ClawLink today</span><strong class="usage-timer" id="usage-timer">00:00</strong></div>`, "menu-sheet");
     usageTimer.render();
     $("#global-audio-reading")?.addEventListener("change", event => {
       const enabled = event.target.checked;
@@ -3162,7 +4054,7 @@
       else if (action === "export-all") {
         const chats = state.chats.map(chatExportPayload);
         const saved = downloadText("clawlink-all-chats.json", JSON.stringify({ format: "clawlink-all-chats", version: 1, exportedAt: new Date().toISOString(), chats }, null, 2), "application/json");
-        if (!bridge && saved) toast("Your browser download should now be available.");
+        if (!bridge && saved) toast("Your browser download should now be available.", "warning");
       }
       else if (action === "refresh") { loadSnapshot(); renderChats(); toast("Chats refreshed."); }
       else if (action === "whatsapp") navigate("whatsapp");
@@ -3218,15 +4110,22 @@
     });
   }
 
-  function openModal(content) {
+  function openModal(content, variant = "") {
     state.lastFocus = document.activeElement;
     const root = $("#modal-root");
-    root.innerHTML = `<div class="modal-backdrop"><section class="modal" role="dialog" aria-modal="true">${content}</section></div>`;
+    const variantClass = variant ? ` ${esc(variant)}` : "";
+    root.innerHTML = `<div class="modal-backdrop${variantClass ? variantClass + "-backdrop" : ""}"><section class="modal${variantClass}" role="dialog" aria-modal="true">${content}</section></div>`;
     hydrateIcons(root);
     $$("[data-modal-close]", root).forEach((button) => button.addEventListener("click", closeModal));
     const backdrop = $(".modal-backdrop", root);
     backdrop.addEventListener("mousedown", (event) => { if (event.target === backdrop) closeModal(); });
-    setTimeout(() => $(".modal button, .modal input, .modal textarea")?.focus(), 40);
+    const modal = $(".modal", root);
+    if (variant === "menu-sheet") {
+      modal.tabIndex = -1;
+      setTimeout(() => modal.focus({ preventScroll: true }), 40);
+    } else {
+      setTimeout(() => $(".modal button, .modal input, .modal textarea")?.focus(), 40);
+    }
   }
 
   function closeModal() {
@@ -3254,12 +4153,12 @@
       return;
     }
     if (bridge) nativeCall("reconnect");
-    else toast("The Android app reconnects inside ClawLink.");
+    else toast("The Android app reconnects inside ClawLink.", "warning");
   }
 
   function requestAssistantSummary() {
     if (!state.selectedId) {
-      toast("Choose a conversation first, then ask for its summary.");
+      toast("Choose a conversation first, then ask for its summary.", "warning");
       navigate("chats");
       return;
     }
@@ -3276,6 +4175,7 @@
 
   function previewSound(kind) {
     if (bridge) nativeCall("previewSound", kind);
+    else if (kind === "vibration") { try { navigator.vibrate?.(55); } catch (_) {} }
     else playPreviewSound(kind);
   }
 
@@ -3287,9 +4187,24 @@
     }
   }
 
-  function toast(_message, _type = "default") {
-    // Keep chat interaction quiet: errors are reflected inline instead of modal-like popups.
-    return;
+  function toast(message, type = "default") {
+    const text = String(message || "").trim();
+    const region = $("#toast-region");
+    if (!text || !region) return;
+    // Routine success confirmations stay silent; only errors and actionable warnings surface.
+    if (type !== "error" && type !== "warning") return;
+    const node = document.createElement("div");
+    node.className = "toast" + (type === "error" ? " error" : " warning");
+    node.setAttribute("role", type === "error" ? "alert" : "status");
+    node.innerHTML = iconSvg(type === "error" ? "info" : type === "warning" ? "info" : "check") + "<span></span>";
+    node.lastElementChild.textContent = text;
+    region.appendChild(node);
+    while (region.children.length > 3) region.firstElementChild.remove();
+    setTimeout(() => {
+      node.style.opacity = "0";
+      node.style.transform = "translateY(6px)";
+      setTimeout(() => node.remove(), 220);
+    }, 3200);
   }
 
   function onNativeEvent(type, payload = {}) {
@@ -3325,7 +4240,7 @@
             indicator = document.createElement("div");
             indicator.className = "typing-indicator";
             indicator.setAttribute("aria-live", "polite");
-            indicator.innerHTML = '<span class="typing-bubble"><i></i><i></i><i></i></span><span>typing…</span>';
+            indicator.innerHTML = '<span class="typing-bubble"><i></i><i></i><i></i></span>';
             scroll.appendChild(indicator);
             if (scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 96) scroll.scrollTop = scroll.scrollHeight;
           } else if (!state.typing[payload.chatId]) indicator?.remove();
@@ -3333,13 +4248,15 @@
         break;
       }
       case "mediaError": {
-        const button = Array.from(document.querySelectorAll("[data-download-message-id]"))
-          .find(item => item.dataset.downloadMessageId === payload.messageId);
-        if (button) {
-          const tooLarge = String(payload.error || "").includes("32 MB");
-          button.disabled = tooLarge;
-          button.textContent = tooLarge ? "File too large" : "Retry download";
-        }
+        const message = String(payload.error || "ClawLink could not download this attachment.");
+        const limitHit = /limit|too large|exceeds/i.test(message) && /\bMB\b/.test(message);
+        Array.from(document.querySelectorAll("[data-download-message-id]"))
+          .filter(item => item.dataset.downloadMessageId === payload.messageId)
+          .forEach(button => {
+            button.disabled = limitHit;
+            button.textContent = limitHit ? "File too large" : "Retry download";
+          });
+        toast(message, "error");
         break;
       }
       case "phone_pairing": {
@@ -3446,7 +4363,7 @@
           delete state.pendingTypingDuration[payload.chatId];
           persistTypingDuration(String(payload.message.id), elapsed || 0);
         }
-        if (payload.chatId === state.selectedId) loadMessages(state.selectedId);
+        if (payload.chatId === state.selectedId) { loadMessages(state.selectedId); autoDownloadPendingAudio(state.selectedId); }
         loadSnapshot();
         renderChats();
         updateVisibleConversationMessages();
@@ -3455,6 +4372,7 @@
       case "messages":
         if (payload.chatId === state.selectedId) {
           loadMessages(payload.chatId);
+          autoDownloadPendingAudio(payload.chatId);
           updateVisibleConversationMessages();
         }
         loadSnapshot();
@@ -3499,12 +4417,36 @@
       case "aiResult":
         finishChatAi();
         state.assistantLoading = false;
-        if (payload.kind === "assistant") { stopAssistantTypingSound(); if (!payload.error) playAssistantSample("reply"); }
         if (payload.kind === "assistant") {
-          if (payload.error) toast(payload.error, "error");
+          stopAssistantTypingSound();
+          const pending = pendingAssistantRequest;
+          if (pending && (!payload.requestId || payload.requestId === pending.requestId)) {
+            if (pending.watchdog) clearTimeout(pending.watchdog);
+            if (!payload.error && String(payload.text || "").trim()) {
+              const input = $("#assistant-input");
+              if (input && input.value.trim() === pending.text) {
+                input.value = "";
+                input.style.height = "auto";
+              }
+              pending.attachments.forEach(file => {
+                const index = assistantAttachments.indexOf(file);
+                if (index >= 0) assistantAttachments.splice(index, 1);
+              });
+              playAssistantSample("reply");
+            } else {
+              pending.discardOptimistic?.();
+              if (payload.error) toast(payload.error + " Your draft has been kept so you can retry.", "error");
+            }
+            pendingAssistantRequest = null;
+            renderAssistantAttachments();
+            syncAssistantComposer();
+          } else if (payload.error) {
+            toast(payload.error, "error");
+          } else if (String(payload.text || "").trim()) {
+            playAssistantSample("reply");
+          }
           loadSnapshot();
           renderAssistant();
-          setAssistantOrbState(payload.error ? "idle" : "responding", payload.error ? "Ready when you are" : "Response received");
         } else if (payload.kind === "test") {
           applyTestResult(payload);
         } else if (payload.error) {
@@ -3530,10 +4472,10 @@
         // Re-reading the whole snapshot here caused a redundant repaint/flicker.
         break;
       case "chatOpened":
-        if (!payload.opened) toast("WhatsApp opened. Use its search box if the conversation did not appear automatically.");
+        if (!payload.opened) toast("WhatsApp opened. Use its search box if the conversation did not appear automatically.", "warning");
         break;
       case "activity":
-        if (payload.message) toast(payload.message, payload.level === "warning" ? "error" : "default");
+        if (payload.message) toast(payload.message, payload.level === "error" ? "error" : "warning");
         break;
       case "assistantCleared":
         state.assistant = [];
@@ -3564,6 +4506,7 @@
   }
 
   function handleBack() {
+    if ($("#sticker-picker")) { $("#sticker-picker")?.click(); return true; }
     if ($("#modal-root").children.length) { closeModal(); return true; }
     if (!$("#page-chats").hidden && $("#page-chats").classList.contains("chat-open") && isMobileLayout()) {
       closeConversation();
@@ -3583,10 +4526,12 @@
     const chatsPage = $("#page-chats");
     const chatOpen = Boolean(chatsPage && !chatsPage.hidden && chatsPage.classList.contains("chat-open") && state.selectedId);
     const nav = $(".bottom-nav");
-    if (page === "assistant" && mobile) {
-      renderAssistantDock();
-    } else if (nav && (nav.classList.contains("assistant-composer-dock") || nav.classList.contains("chat-composer-dock") || nav.classList.contains("ai-active"))) {
-      if (!chatOpen || page !== "chats") restoreBottomNav();
+    if (nav) {
+      if (nav.classList.contains("chat-composer-dock") || nav.classList.contains("ai-active")) {
+        if (!chatOpen || page !== "chats") restoreBottomNav();
+      } else if (nav.classList.contains("assistant-composer-dock") && page !== "assistant") {
+        restoreBottomNav();
+      }
     }
     if (page === "assistant") {
       renderAssistant();
@@ -3595,9 +4540,7 @@
       if (chatOpen) renderConversation();
       else renderChats();
     }
-    const controlMenu = $("#assistant-control-menu");
-    if (controlMenu) controlMenu.hidden = true;
-    $("#assistant-control-button")?.setAttribute("aria-expanded", "false");
+    closeAssistantControlMenu(true);
     lastLayoutSignature = layoutSignature();
   }
 
@@ -3608,6 +4551,46 @@
       if (signature === lastLayoutSignature) return;
       syncLayoutMode();
     }, 150);
+  }
+
+  let assistantControlCloseTimer = 0;
+
+  function openAssistantControlMenu() {
+    const button = $("#assistant-control-button");
+    const menu = $("#assistant-control-menu");
+    const scrim = $("#assistant-control-scrim");
+    if (!menu) return;
+    clearTimeout(assistantControlCloseTimer);
+    renderGlobalAiControl();
+    menu.classList.remove("is-open");
+    if (scrim) { scrim.hidden = false; scrim.classList.remove("is-open"); }
+    menu.hidden = false;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      menu.classList.add("is-open");
+      scrim?.classList.add("is-open");
+    }));
+    button?.setAttribute("aria-expanded", "true");
+  }
+
+  function closeAssistantControlMenu(immediate = false) {
+    const button = $("#assistant-control-button");
+    const menu = $("#assistant-control-menu");
+    const scrim = $("#assistant-control-scrim");
+    if (!menu) return;
+    clearTimeout(assistantControlCloseTimer);
+    button?.setAttribute("aria-expanded", "false");
+    if (menu.hidden) { if (scrim) scrim.hidden = true; return; }
+    menu.classList.remove("is-open");
+    scrim?.classList.remove("is-open");
+    if (immediate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      menu.hidden = true;
+      if (scrim) scrim.hidden = true;
+      return;
+    }
+    assistantControlCloseTimer = setTimeout(() => {
+      menu.hidden = true;
+      if (scrim) scrim.hidden = true;
+    }, 190);
   }
 
   function renderGlobalAiControl() {
@@ -3654,7 +4637,7 @@
       $("#phone-pairing-controls").hidden = false;
       $("#qr-pairing-footnote").hidden = true;
       if (bridge) nativeCall("requestPhonePairing", phone);
-      else toast("Phone-number pairing is available in the Android app.");
+      else toast("Phone-number pairing is available in the Android app.", "warning");
     });
     $("#use-qr-pairing")?.addEventListener("click", () => {
       $("#pairing-qr-panel").dataset.mode = "qr";
@@ -3670,18 +4653,18 @@
       if (bridge) {
         if (state.connection.connection === "NOT_LINKED" || state.connection.connection === "LOGGED_OUT") openPairing();
         else nativeCall("reconnect");
-      } else toast("Preview: the Android app would reconnect inside ClawLink.");
+      } else toast("Preview: the Android app would reconnect inside ClawLink.", "warning");
     });
     $$("[data-live-capability]").forEach((button) => button.addEventListener("click", () => {
       const capability = button.dataset.liveCapability;
       if (capability === "chats") navigate("chats");
       else if (capability === "status") {
-        toast("Status and channel views are not yet verified in ClawLink. No external screen was opened.");
+        toast("Status and channel views are not yet verified in ClawLink. No external screen was opened.", "warning");
       } else if (capability === "media") {
         navigate("chats");
-        toast("Open a conversation to attach a supported file.");
+        toast("Open a conversation to attach a supported file.", "warning");
       } else if (capability === "voice") {
-        toast("Voice-note support is still being verified inside ClawLink.");
+        toast("Voice-note support is still being verified inside ClawLink.", "warning");
       }
     }));
     $("#unlink-button").addEventListener("click", () => confirmModal({
@@ -3749,7 +4732,7 @@
     $$("[data-accent-choice]").forEach((button) => button.addEventListener("click", () => updateSettings({ accent: button.dataset.accentChoice })));
     $("#manage-chat-rules").addEventListener("click", () => {
       navigate("chats");
-      toast("Open a conversation and use its AI button to set a per-chat rule.");
+      toast("Open a conversation and use its AI button to set a per-chat rule.", "warning");
     });
     $("#edit-ai-allowlist")?.addEventListener("click", openAllowlistModal);
     $("#toggle-key").addEventListener("click", () => {
@@ -3780,6 +4763,14 @@
         toast("Local ClawLink history cleared.");
       },
     }));
+    $("#assistant-back")?.addEventListener("click", () => navigate("chats"));
+    $("#assistant-read-aloud")?.addEventListener("click", () => {
+      const latest = [...state.assistant].reverse().find(message => message.role !== "user" && !message.fromMe)?.body;
+      if (!latest || !("speechSynthesis" in window)) { toast("No AI response is available to read aloud.", "warning"); return; }
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(String(latest));
+      window.speechSynthesis.speak(utterance);
+    });
     $("#assistant-content")?.addEventListener("click", async event => {
       const messageButton = event.target.closest("[data-copy-assistant]");
       const codeButton = event.target.closest("[data-copy-code]");
@@ -3793,14 +4784,13 @@
     const globalAiToggle = $("#assistant-global-enabled");
     renderGlobalAiControl();
     aiControlButton?.addEventListener("click", () => {
-      const open = aiControlMenu?.hidden;
-      if (aiControlMenu) aiControlMenu.hidden = !open;
-      aiControlButton.setAttribute("aria-expanded", String(Boolean(open)));
-      renderGlobalAiControl();
+      if (!aiControlMenu) return;
+      if (aiControlMenu.hidden || !aiControlMenu.classList.contains("is-open")) openAssistantControlMenu();
+      else closeAssistantControlMenu();
     });
+    $("#assistant-control-scrim")?.addEventListener("click", () => closeAssistantControlMenu());
     aiControlMenu?.querySelector("[data-open-settings]")?.addEventListener("click", () => {
-      aiControlMenu.hidden = true;
-      aiControlButton?.setAttribute("aria-expanded", "false");
+      closeAssistantControlMenu(true);
       navigate("settings");
       document.querySelector('[data-settings-tab="automation"]')?.click();
     });
@@ -3817,16 +4807,26 @@
       toast(enabled ? "AI activity resumed." : "All AI activity paused.");
     });
     document.addEventListener("click", event => {
-      if (aiControlMenu && !aiControlMenu.hidden && !event.target.closest("#assistant-control-menu, #assistant-control-button")) {
-        aiControlMenu.hidden = true; aiControlButton?.setAttribute("aria-expanded", "false");
+      if (aiControlMenu && !aiControlMenu.hidden && !event.target.closest("#assistant-control-menu, #assistant-control-button, #assistant-control-scrim")) {
+        closeAssistantControlMenu();
       }
+    });
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && aiControlMenu && !aiControlMenu.hidden) {
+        closeAssistantControlMenu();
+        aiControlButton?.focus();
+      }
+    });
+    $("#assistant-send")?.addEventListener("click", () => {
+      const form = $("#assistant-form");
+      if (form && !form.contains($("#assistant-send"))) form.requestSubmit();
     });
     $("#assistant-form").addEventListener("submit", (event) => {
       event.preventDefault();
       askAssistant($("#assistant-input").value);
     });
-    $("#assistant-attach")?.addEventListener("click", () => $("#assistant-file")?.click());
-    $("#assistant-image")?.addEventListener("click", () => $("#assistant-image-file")?.click());
+    $("#assistant-attach")?.addEventListener("click", () => openStickerPicker({id:"assistant"}));
+    $("#assistant-image")?.addEventListener("click", () => $("#assistant-file")?.click());
     $("#assistant-file")?.addEventListener("change", event => { addAssistantFiles(event.target.files); event.target.value = ""; });
     $("#assistant-image-file")?.addEventListener("change", event => { addAssistantFiles(event.target.files); event.target.value = ""; });
     $("#assistant-attachments")?.addEventListener("click", event => {
@@ -3835,20 +4835,12 @@
       assistantAttachments.splice(Number(button.dataset.removeAssistantFile), 1);
       renderAssistantAttachments(); syncAssistantComposer();
     });
-    $("#assistant-prompts")?.addEventListener("click", event => {
-      const button = event.currentTarget;
-      const suggestions = $("#assistant-suggestions");
-      const expanded = button.getAttribute("aria-expanded") !== "false";
-      button.setAttribute("aria-expanded", String(!expanded));
-      if (suggestions) suggestions.hidden = expanded;
-    });
     $("#assistant-input").addEventListener("input", event => {
       playAssistantKey();
       event.target.style.height = "auto";
       const maxHeight = Math.round(window.innerHeight * 0.38);
       event.target.style.height = `${Math.min(event.target.scrollHeight, maxHeight)}px`;
       event.target.style.overflowY = event.target.scrollHeight > maxHeight ? "auto" : "hidden";
-      setAssistantOrbState(event.target.value.trim() ? "listening" : "idle");
       syncAssistantComposer();
     });
     let assistantRecorder = null, assistantChunks = [];
@@ -3865,7 +4857,7 @@
           const blob = new Blob(assistantChunks, {type:assistantRecorder.mimeType || "audio/webm"});
           const file = new File([blob], "voice-note.webm", {type:blob.type}); addAssistantFiles([file]);
         };
-        assistantRecorder.start(); $("#assistant-mic").classList.add("recording"); toast("Recording voice note. Tap the microphone again to finish.");
+        assistantRecorder.start(); $("#assistant-mic").classList.add("recording"); toast("Recording voice note. Tap the microphone again to finish.", "warning");
       } catch (_) { toast("Microphone permission was not granted.", "error"); }
     });
     syncAssistantComposer();
@@ -3875,10 +4867,6 @@
         $("#assistant-form").requestSubmit();
       }
     });
-    $$("#assistant-suggestions button").forEach((button) => button.addEventListener("click", () => {
-      if (button.dataset.action === "summarize-selected") requestAssistantSummary();
-      else if (button.dataset.prompt) askAssistant(button.dataset.prompt);
-    }));
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && $("#modal-root").children.length) { closeModal(); return; }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -3921,7 +4909,13 @@
     };
     if (active) startedAt = Date.now();
     document.addEventListener("visibilitychange", () => setActive(!document.hidden));
-    setInterval(() => { render(); save(); }, 1000);
+    let ticks = 0;
+    setInterval(() => {
+      render();
+      // Persist elapsed usage periodically rather than writing localStorage each second.
+      if (++ticks % 15 === 0) save();
+    }, 1000);
+    window.addEventListener("pagehide", save);
     return { setActive, render };
   })();
 
@@ -4020,10 +5014,14 @@
 
   function initialise() {
     hydrateIcons();
-    loadSnapshot();
+    // Keep the first-paint shimmer visible while the native snapshot is fetched.
+    // Its row count was derived from the real cached/native chat count in index.html.
+    if (!bridge) loadSnapshot();
     applyAppearance();
     applySettingsToForm();
     renderHeaderStatus();
+    // Render cached conversations immediately; native snapshot refresh follows
+    // without leaving a blocking skeleton on the main screen.
     renderChats();
     renderConversation();
     renderConnectionPage();
@@ -4037,6 +5035,19 @@
     establishPreviewNotice();
     if (state.preview) {
       $("#save-provider").title = "Preview: settings use local browser memory";
+    }
+    if (bridge) {
+      setTimeout(() => {
+        loadSnapshot();
+        applyAppearance();
+        applySettingsToForm();
+        renderHeaderStatus();
+        renderChats();
+        renderConversation();
+        renderConnectionPage();
+        renderAssistant();
+        updateUnread();
+      }, 0);
     }
   }
 
@@ -4060,7 +5071,7 @@
         if (result && !result.error) sent++; else failed++;
       });
       closeModal();
-      toast(failed ? sent + " shared; " + failed + " could not be queued." : "Shared with " + sent + " conversation(s).");
+      if (failed) toast(sent + " shared; " + failed + " could not be queued.", "warning");
     });
   }
 

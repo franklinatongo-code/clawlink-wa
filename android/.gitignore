@@ -5,3 +5,6 @@ local.properties
 *.iml
 .cxx/
 captures/
+
+# Local-only GIPHY key injected into APK builds
+app/src/main/assets/app/giphy-config.local.js

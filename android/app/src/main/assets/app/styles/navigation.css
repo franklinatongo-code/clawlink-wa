@@ -1,0 +1,24 @@
+/* Primary navigation component. Keep it independent from all page composers. */
+.bottom-nav {
+  z-index: 80;
+  pointer-events: auto;
+}
+.bottom-nav > button {
+  pointer-events: auto;
+  position: relative;
+  isolation: isolate;
+}
+.bottom-nav > button.active,
+.bottom-nav > button[aria-current="page"] {
+  color: var(--accent, #8ed9c0);
+}
+.bottom-nav > button.active svg,
+.bottom-nav > button[aria-current="page"] svg {
+  color: var(--accent, #8ed9c0);
+  stroke: currentColor;
+}
+.bottom-nav > button.active > span:last-of-type,
+.bottom-nav > button[aria-current="page"] > span:last-of-type {
+  color: var(--accent, #8ed9c0);
+  font-weight: 700;
+}

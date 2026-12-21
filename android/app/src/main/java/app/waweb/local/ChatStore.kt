@@ -579,6 +579,11 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
     }
 
     @Synchronized
+    fun chatCount(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM chats", null).use { cursor ->
+        if (cursor.moveToFirst()) cursor.getInt(0) else 0
+    }
+
+    @Synchronized
     fun chatsJson(): JSONArray {
         val array = JSONArray()
         readableDatabase.query(
@@ -621,11 +626,24 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
             """SELECT id, body, sender, timestamp, from_me, type, status, quoted_id, quoted_body,
                       quoted_sender, reaction, media_desc, sender_id, media_path, media_mime, filename,
                       (SELECT avatar_data FROM contact_avatars WHERE contact_avatars.id = messages.sender_id) AS sender_avatar
-               FROM messages WHERE chat_id = ? ORDER BY timestamp DESC""" + if (limit > 0) " LIMIT $limit" else "",
+               FROM messages
+               WHERE chat_id = ?
+                 AND type NOT IN ('gp2','protocol','e2e_notification','notification_template','notification',
+                                  'message_history_notice','group-history','album','ciphertext','ciphertext_v2',
+                                  'revoked','poll_creation','poll_result_snapshot','rich_response','call_log',
+                                  'sender_key_distribution','payment','product','order','buttons_response',
+                                  'template_button_reply','scheduled_call','call')
+               ORDER BY timestamp DESC""" + if (limit > 0) " LIMIT $limit" else "",
             arrayOf(chatId),
         ).use { cursor ->
             val rows = mutableListOf<JSONObject>()
             while (cursor.moveToNext()) {
+                val rawType = cursor.getString(5).orEmpty()
+                val rawBody = cursor.getString(1).orEmpty().trim()
+                // Skip contentless internal/unknown message types instead of
+                // surfacing them as a bare "File" placeholder.
+                if (rawType == "unknown" && rawBody.isEmpty()) continue
+                if (rawType == "chat" && rawBody.isEmpty()) continue
                 val mediaFile = cursor.getString(13).orEmpty()
                 rows.add(JSONObject().apply {
                     put("id", cursor.getString(0))
@@ -794,6 +812,33 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
             arrayOf(messageId),
         )
         return updated > 0
+    }
+
+    @Synchronized
+    fun deleteMessage(chatId: String, messageId: String): Boolean {
+        val removed = writableDatabase.delete(
+            "messages",
+            "id = ? AND chat_id = ?",
+            arrayOf(messageId, chatId),
+        ) > 0
+        if (removed) {
+            val values = ContentValues()
+            readableDatabase.rawQuery(
+                "SELECT body, type, timestamp FROM messages WHERE chat_id = ? ORDER BY timestamp DESC LIMIT 1",
+                arrayOf(chatId),
+            ).use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val body = cursor.getString(0).orEmpty()
+                    values.put("last_message", body.ifBlank { mediaLabel(cursor.getString(1).orEmpty()) }.take(8_000))
+                    values.put("last_timestamp", cursor.getLong(2))
+                } else {
+                    values.put("last_message", "")
+                    values.put("last_timestamp", 0)
+                }
+            }
+            writableDatabase.update("chats", values, "id = ?", arrayOf(chatId))
+        }
+        return removed
     }
 
     @Synchronized

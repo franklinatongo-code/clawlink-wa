@@ -54,6 +54,7 @@ object Llm {
         messages: List<LlmMessage>,
         systemOverride: String? = null,
     ): LlmResult {
+        Log.i(TAG, "AI completion requested: provider=${settings.provider}, model=${settings.model}, keyConfigured=${apiKey.isNotBlank()}")
         if (!isValidEndpoint(settings.baseUrl)) {
             return LlmResult.Failure("Use an HTTPS AI endpoint, or HTTP only for a local/private-network model.")
         }
@@ -197,6 +198,7 @@ object Llm {
             connection = client
             client.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             val code = client.responseCode
+            Log.i(TAG, "AI provider HTTP status: $code")
             if (code !in 200..299) {
                 client.errorStream?.close()
                 val message = when (code) {

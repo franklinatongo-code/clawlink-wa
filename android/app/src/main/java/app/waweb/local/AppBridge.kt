@@ -35,6 +35,18 @@ class AppBridge(
     private val wallpaperFile = File(app.filesDir, "chat-wallpaper.jpg")
 
     @JavascriptInterface
+    fun getChatCount(): Int = app.store.chatCount()
+
+    @JavascriptInterface
+    fun getThemeSnapshot(): String {
+        val settings = app.settings.publicJson()
+        return JSONObject().put("settings", JSONObject()
+            .put("theme", settings.optString("theme", "DARK"))
+            .put("accent", settings.optString("accent", "BLUE")))
+            .toString()
+    }
+
+    @JavascriptInterface
     fun getSnapshot(): String = JSONObject()
         .put("version", BuildConfig.VERSION_NAME)
         .put("state", app.engine.stateJson())
@@ -417,6 +429,14 @@ class AppBridge(
     }
 
     @JavascriptInterface
+    fun deleteMessage(chatId: String, messageId: String): Boolean {
+        if (chatId.isBlank() || messageId.isBlank() || chatId.length > 300 || messageId.length > 400) return false
+        val removed = app.store.deleteMessage(chatId, messageId)
+        if (removed) AppEvents.emit("messages", JSONObject().put("chatId", chatId))
+        return removed
+    }
+
+    @JavascriptInterface
     fun addScheduled(chatId: String, body: String, sendAt: Long): Long {
         if (chatId.isBlank() || chatId.length > 300 || body.isBlank() || body.length > 12_000) return -1L
         return app.engine.addScheduled(chatId, body.trim(), sendAt)
@@ -578,5 +598,7 @@ class AppBridge(
     }
 
     @JavascriptInterface
-    fun previewSound(kind: String) = app.sounds.preview(kind)
+    fun previewSound(kind: String) {
+        if (kind == "vibration") app.sounds.previewVibration() else app.sounds.preview(kind)
+    }
 }

@@ -78,12 +78,13 @@ class MainActivity : Activity(), AppBridge.Host {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
         darkSystemBarIcons = initialDarkIcons()
         // Draw the WebView behind both system bars so the active screen's real
         // background (including chat wallpaper) continues underneath them.
         configureSystemBars()
         val root = FrameLayout(this).apply {
-            setBackgroundColor(if (darkSystemBarIcons) Color.rgb(244, 246, 250) else Color.rgb(20, 20, 22))
+            setBackgroundColor(if (darkSystemBarIcons) Color.rgb(244, 246, 250) else Color.rgb(11, 11, 13))
         }
         rootFrame = root
         // Publish measured system/IME insets to the web UI. The listener runs on
@@ -181,7 +182,7 @@ class MainActivity : Activity(), AppBridge.Host {
         // Edge-to-edge: the WebView owns the whole window, system bars are
         // transparent overlays, and the web UI applies measured safe-area insets.
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        val backdrop = if (darkSystemBarIcons) Color.rgb(244, 246, 250) else Color.rgb(20, 20, 22)
+        val backdrop = if (darkSystemBarIcons) Color.rgb(244, 246, 250) else Color.rgb(11, 11, 13)
         window.setBackgroundDrawable(ColorDrawable(backdrop))
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
@@ -411,7 +412,7 @@ class MainActivity : Activity(), AppBridge.Host {
         if (darkSystemBarIcons == darkIcons) return
         darkSystemBarIcons = darkIcons
         runOnUiThread {
-            val backdrop = if (darkSystemBarIcons) Color.rgb(244, 246, 250) else Color.rgb(20, 20, 22)
+            val backdrop = if (darkSystemBarIcons) Color.rgb(244, 246, 250) else Color.rgb(11, 11, 13)
             window.setBackgroundDrawable(ColorDrawable(backdrop))
             if (::rootFrame.isInitialized) rootFrame.setBackgroundColor(backdrop)
             WindowInsetsControllerCompat(window, window.decorView).apply {
