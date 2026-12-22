@@ -77,7 +77,7 @@
   #page-assistant .message-scroll {
     flex: 1 1 auto;
     min-height: 0;
-    padding: calc(var(--android-status-inset, 24px) + 76px) 12px 14px !important;
+    padding: calc(var(--android-status-inset, 24px) + 96px) 12px 14px !important;
     background: transparent !important;
     background-image: none !important;
     overscroll-behavior-y: contain;

@@ -320,13 +320,36 @@
     applyWallpaperToConversation();
   }
 
+  let keyboardClosedViewportHeight = Math.min(window.innerHeight, window.visualViewport?.height || window.innerHeight);
+  let reportedKeyboardInset = 0;
+
+  function applyKeyboardInset() {
+    const currentHeight = Math.min(window.innerHeight, window.visualViewport?.height || window.innerHeight);
+    const viewportAlreadyResized = reportedKeyboardInset > 0 && keyboardClosedViewportHeight - currentHeight > 100;
+    const effectiveInset = viewportAlreadyResized ? 0 : reportedKeyboardInset;
+    document.documentElement.style.setProperty("--android-keyboard-inset", `${effectiveInset}px`);
+  }
+
+  window.addEventListener("resize", () => {
+    if (!reportedKeyboardInset) {
+      keyboardClosedViewportHeight = Math.min(window.innerHeight, window.visualViewport?.height || window.innerHeight);
+    } else {
+      applyKeyboardInset();
+    }
+  }, { passive: true });
+
+  window.visualViewport?.addEventListener("resize", applyKeyboardInset, { passive: true });
+
   function setSystemInsets(top, bottom, keyboard) {
     const style = document.documentElement.style;
-    const kb = Math.max(0, Number(keyboard) || 0);
+    reportedKeyboardInset = Math.max(0, Number(keyboard) || 0);
+    if (!reportedKeyboardInset) {
+      keyboardClosedViewportHeight = Math.min(window.innerHeight, window.visualViewport?.height || window.innerHeight);
+    }
     style.setProperty("--android-status-inset", `${Math.max(0, Number(top) || 0)}px`);
     style.setProperty("--android-nav-inset", `${Math.max(0, Number(bottom) || 0)}px`);
-    style.setProperty("--android-keyboard-inset", `${kb}px`);
-    document.documentElement.dataset.keyboardOpen = kb > 0 ? "true" : "false";
+    applyKeyboardInset();
+    document.documentElement.dataset.keyboardOpen = reportedKeyboardInset > 0 ? "true" : "false";
   }
 
   function initialsForName(name) {
@@ -750,17 +773,129 @@
     }
   }
 
+  function mergeMessageHistory(chatId, incoming) {
+    const merged = new Map();
+    const existing = Array.isArray(state.messages[chatId]) ? state.messages[chatId] : [];
+    for (const message of existing) {
+      const id = String(message?.id || "");
+      if (id) merged.set(id, message);
+    }
+    for (const message of Array.isArray(incoming) ? incoming : []) {
+      const id = String(message?.id || "");
+      if (id) merged.set(id, { ...(merged.get(id) || {}), ...message });
+    }
+    return [...merged.values()].sort((a, b) => {
+      const time = Number(a.timestamp || 0) - Number(b.timestamp || 0);
+      if (time) return time;
+      return Number(a.cursor || 0) - Number(b.cursor || 0);
+    });
+  }
+
   function loadMessages(chatId) {
     if (bridge) {
       const raw = nativeCall("getMessages", chatId);
       const data = parseJson(raw, null);
-      if (Array.isArray(data)) state.messages[chatId] = [...data, ...parseJson(localStorage.getItem(`clawlink-imported-messages:${chatId}`), [])];
+      if (Array.isArray(data)) {
+        const imported = parseJson(localStorage.getItem(`clawlink-imported-messages:${chatId}`), []);
+        state.messages[chatId] = mergeMessageHistory(chatId, [...data, ...(Array.isArray(imported) ? imported : [])]);
+      }
     } else if (!state.messages[chatId]) {
       state.messages[chatId] = [];
     }
     const chat = state.chats.find((item) => item.id === chatId);
     if (chat) chat.unread = 0;
     updateUnread();
+  }
+
+  function loadOlderMessageBatch(chat, scroll) {
+    if (!chat || !scroll || scroll._clawLoadingOlder || scroll._clawHistoryExhausted) return false;
+    const all = (state.messages[chat.id] || []).filter(isRenderableMessage);
+    const start = Math.max(0, Number(scroll._clawWindowStart) || 0);
+    const end = Math.min(all.length, Number(scroll._clawWindowEnd) || all.length);
+    let older = [];
+
+    if (start > 0) {
+      const nextStart = Math.max(0, start - 50);
+      older = all.slice(nextStart, start);
+      scroll._clawWindowStart = nextStart;
+    } else {
+      const firstStored = all.find((message) => Number(message.cursor) > 0);
+      if (!bridge || !firstStored) {
+        scroll._clawHistoryExhausted = true;
+        return false;
+      }
+      scroll._clawLoadingOlder = true;
+      const beforeHeight = scroll.scrollHeight;
+      const beforeTop = scroll.scrollTop;
+      const firstVisible = scroll.querySelector(".message-row[data-message-id]");
+      const anchorId = firstVisible?.dataset.messageId || "";
+      const anchorTop = firstVisible?.getBoundingClientRect().top || 0;
+      try {
+        const raw = nativeCall("getOlderMessages", chat.id, String(firstStored.timestamp || 0), String(firstStored.cursor), "80");
+        const page = parseJson(raw, []);
+        if (!Array.isArray(page) || !page.length) {
+          scroll._clawHistoryExhausted = true;
+          return false;
+        }
+        const existingIds = new Set((state.messages[chat.id] || []).map((message) => String(message.id || "")));
+        older = page.filter((message) => message && message.id && isRenderableMessage(message) && !existingIds.has(String(message.id)));
+        if (!older.length) {
+          scroll._clawHistoryExhausted = true;
+          return false;
+        }
+        state.messages[chat.id] = mergeMessageHistory(chat.id, older);
+        scroll._clawWindowStart = 0;
+        scroll._clawWindowEnd = (state.messages[chat.id] || []).filter(isRenderableMessage).length;
+      } catch (error) {
+        console.warn("Could not load older chat messages", error);
+        return false;
+      } finally {
+        scroll._clawLoadingOlder = false;
+      }
+      const firstCurrent = scroll.querySelector(".message-row[data-message-id]");
+      const dayRef = { day: firstCurrent ? dayLabel(Number((state.messages[chat.id] || []).find((m) => String(m.id) === firstCurrent.dataset.messageId)?.timestamp || 0)) : "" };
+      const holder = document.createElement("div");
+      holder.innerHTML = older.map((message) => messageRowHtml(message, chat, dayRef)).join("");
+      const fragment = document.createDocumentFragment();
+      while (holder.firstChild) fragment.appendChild(holder.firstChild);
+      scroll.insertBefore(fragment, scroll.firstChild);
+      const firstAfter = anchorId ? [...scroll.querySelectorAll(".message-row[data-message-id]")].find((node) => node.dataset.messageId === anchorId) : null;
+      if (firstAfter) scroll.scrollTop = beforeTop + (firstAfter.getBoundingClientRect().top - anchorTop);
+      else scroll.scrollTop = beforeTop + Math.max(0, scroll.scrollHeight - beforeHeight);
+      const visibleNow = (state.messages[chat.id] || []).filter(isRenderableMessage);
+      scroll._clawShownIds = visibleNow.map((message) => message.id);
+      scroll._clawShownSigs = visibleNow.map(messageRenderSignature);
+      scroll._clawChatId = chat.id;
+      scroll.dataset.clawRendered = "1";
+      chatEdgeLight.refresh();
+      return true;
+    }
+
+    if (!older.length) return false;
+    const beforeHeight = scroll.scrollHeight;
+    const beforeTop = scroll.scrollTop;
+    const firstCurrent = scroll.querySelector(".message-row[data-message-id]");
+    const dayRef = { day: firstCurrent ? dayLabel(Number(all.find((m) => String(m.id) === firstCurrent.dataset.messageId)?.timestamp || 0)) : "" };
+    const holder = document.createElement("div");
+    holder.innerHTML = older.map((message) => messageRowHtml(message, chat, dayRef)).join("");
+    const fragment = document.createDocumentFragment();
+    while (holder.firstChild) fragment.appendChild(holder.firstChild);
+    scroll.insertBefore(fragment, scroll.firstChild);
+    scroll._clawWindowEnd = end;
+    const firstAfter = firstCurrent?.isConnected ? firstCurrent : null;
+    if (firstAfter) {
+      const addedHeight = scroll.scrollHeight - beforeHeight;
+      scroll.scrollTop = beforeTop + addedHeight;
+    } else {
+      scroll.scrollTop = beforeTop + Math.max(0, scroll.scrollHeight - beforeHeight);
+    }
+    const visible = all.slice(scroll._clawWindowStart, end);
+    scroll._clawShownIds = visible.map((message) => message.id);
+    scroll._clawShownSigs = visible.map(messageRenderSignature);
+    scroll._clawChatId = chat.id;
+    scroll.dataset.clawRendered = "1";
+    chatEdgeLight.refresh();
+    return true;
   }
 
   function safeInlineMediaUrl(value) {
@@ -1437,10 +1572,17 @@
     const raw = state.messages[chat.id] || [];
     const messages = raw.filter(isRenderableMessage);
     if (!messages.length) {
+      chat._clawInitialWindowStart = 0;
+      chat._clawInitialWindowEnd = 0;
       return `<div class="empty-list"><span data-icon="chat"></span><b>No local messages yet</b><p>This conversation will fill in as ClawLink syncs. Older history is requested inside the app when available.</p></div>`;
     }
+    // Start with a warm, recent window. Older messages are already cached in
+    // the local array and are prepended in small batches as the reader scrolls.
+    const start = Math.max(0, messages.length - 120);
+    chat._clawInitialWindowStart = start;
+    chat._clawInitialWindowEnd = messages.length;
     const lastDayRef = { day: "" };
-    return messages.map((message) => messageRowHtml(message, chat, lastDayRef)).join("") + (state.typing[chat.id] ? '<div class="typing-indicator" aria-live="polite"><span class="typing-bubble"><i></i><i></i><i></i></span></div>' : "");
+    return messages.slice(start).map((message) => messageRowHtml(message, chat, lastDayRef)).join("") + (state.typing[chat.id] ? '<div class="typing-indicator" aria-live="polite"><span class="typing-bubble"><i></i><i></i><i></i></span></div>' : "");
   }
 
   function messageRenderSignature(message) {
@@ -1457,37 +1599,40 @@
     const messages = raw.filter(isRenderableMessage);
     const wasAtBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 48;
     const previousTop = scroll.scrollTop;
-    const count = messages.length;
+    const sameChat = scroll._clawChatId === chat.id && scroll.dataset.clawRendered === "1";
+    const start = wasAtBottom
+      ? Math.max(0, messages.length - 120)
+      : Math.min(Math.max(0, Number(scroll._clawWindowStart) || 0), Math.max(0, messages.length - 1));
+    const visible = messages.slice(start);
     const shownIds = scroll._clawShownIds || [];
     const shownSigs = scroll._clawShownSigs || [];
-    const sameChat = scroll._clawChatId === chat.id && scroll.dataset.clawRendered === "1";
-    // Fast path: only new messages were appended and every previously shown
-    // message is unchanged. Append just the new rows instead of rebuilding the
-    // whole transcript (much less layout work during live conversations).
-    let canAppend = sameChat && count > shownIds.length && shownIds.length > 0;
+    // Append-only updates avoid rebuilding and re-decoding every older bubble.
+    let canAppend = sameChat && visible.length > shownIds.length && shownIds.length > 0;
     if (canAppend) {
       for (let i = 0; i < shownIds.length; i++) {
-        if (!messages[i] || messageRenderSignature(messages[i]) !== shownSigs[i]) { canAppend = false; break; }
+        if (!visible[i] || messageRenderSignature(visible[i]) !== shownSigs[i]) { canAppend = false; break; }
       }
     }
     if (canAppend) {
       const lastDayRef = { day: scroll._clawLastDay || "" };
       const holder = document.createElement("div");
-      holder.innerHTML = messages.slice(shownIds.length).map((message) => messageRowHtml(message, chat, lastDayRef)).join("");
+      holder.innerHTML = visible.slice(shownIds.length).map((message) => messageRowHtml(message, chat, lastDayRef)).join("");
       scroll.querySelector(".typing-indicator")?.remove();
       while (holder.firstChild) scroll.appendChild(holder.firstChild);
       scroll._clawLastDay = lastDayRef.day;
     } else {
       const lastDayRef = { day: "" };
-      scroll.innerHTML = messages.length
-        ? messages.map((message) => messageRowHtml(message, chat, lastDayRef)).join("") + (state.typing[chat.id] ? '<div class="typing-indicator" aria-live="polite"><span class="typing-bubble"><i></i><i></i><i></i></span></div>' : "")
+      scroll.innerHTML = visible.length
+        ? visible.map((message) => messageRowHtml(message, chat, lastDayRef)).join("") + (state.typing[chat.id] ? '<div class="typing-indicator" aria-live="polite"><span class="typing-bubble"><i></i><i></i><i></i></span></div>' : "")
         : `<div class="empty-list"><span data-icon="chat"></span><b>No local messages yet</b><p>This conversation will fill in as ClawLink syncs. Older history is requested inside the app when available.</p></div>`;
-      if (messages.length) hydrateIcons(scroll);
+      if (visible.length) hydrateIcons(scroll);
       scroll._clawLastDay = lastDayRef.day;
       pauseDetachedAudio();
     }
-    scroll._clawShownIds = messages.map((m) => m.id);
-    scroll._clawShownSigs = messages.map(messageRenderSignature);
+    scroll._clawWindowStart = start;
+    scroll._clawWindowEnd = messages.length;
+    scroll._clawShownIds = visible.map((message) => message.id);
+    scroll._clawShownSigs = visible.map(messageRenderSignature);
     scroll._clawChatId = chat.id;
     scroll.dataset.clawRendered = "1";
     scroll.scrollTop = wasAtBottom ? scroll.scrollHeight : Math.min(previousTop, scroll.scrollHeight);
@@ -1625,7 +1770,19 @@
     autoDownloadPendingAudio(chat.id);
     pauseDetachedAudio();
     const scroll = $("#message-scroll");
-    if (scroll) scroll.scrollTop = wasAtBottom ? scroll.scrollHeight : Math.min(previousScrollTop, scroll.scrollHeight);
+    if (scroll) {
+      const visibleMessages = (state.messages[chat.id] || []).filter(isRenderableMessage);
+      scroll._clawWindowStart = Math.max(0, Number(chat._clawInitialWindowStart) || 0);
+      scroll._clawWindowEnd = visibleMessages.length;
+      const initialVisible = visibleMessages.slice(scroll._clawWindowStart);
+      scroll._clawShownIds = initialVisible.map((message) => message.id);
+      scroll._clawShownSigs = initialVisible.map(messageRenderSignature);
+      scroll._clawChatId = chat.id;
+      scroll.dataset.clawRendered = "1";
+      scroll._clawLastDay = initialVisible.length ? dayLabel(initialVisible[initialVisible.length - 1].timestamp) : "";
+      scroll._clawHistoryExhausted = false;
+      scroll.scrollTop = wasAtBottom ? scroll.scrollHeight : Math.min(previousScrollTop, scroll.scrollHeight);
+    }
     applyWallpaperToConversation();
     chatEdgeLight.start();
     $("#chat-ai-toggle")?.addEventListener("click", () => toggleChatAi(chat));
@@ -1660,6 +1817,7 @@
   ];
   let stickerPickerChatId = "";
   let stickerPickerAssistantMode = false;
+  let stickerPickerReactionTarget = null;
   let stickerPickerTab = "emoji";
   let stickerPickerBusy = false;
   let stickerSearch = "";
@@ -1881,8 +2039,8 @@
     if(!result||result.error)throw new Error(result?.error||"WhatsApp could not send this GIF.");
     toast("GIF queued for WhatsApp.");
   }
-  function openStickerPicker(chat) {
-    stickerPickerChatId=chat.id; stickerPickerAssistantMode=state.page==="assistant"; stickerPickerTab="emoji"; stickerCategory="all"; stickerSearch=""; stickerSearchOpen=false;
+  function openStickerPicker(chat, reactionTarget = null) {
+    stickerPickerChatId=chat.id; stickerPickerAssistantMode=state.page==="assistant" && !reactionTarget; stickerPickerReactionTarget=reactionTarget; stickerPickerTab="emoji"; stickerCategory="all"; stickerSearch=""; stickerSearchOpen=false;
     $("#sticker-picker")?.remove();
     document.body.insertAdjacentHTML("beforeend",`
       <div class="sticker-picker-backdrop" id="sticker-picker" role="dialog" aria-modal="true" aria-label="Emoji, GIF and sticker picker">
@@ -1905,7 +2063,7 @@
         </section>
       </div>`);
     const picker=$("#sticker-picker");
-    const close=()=>{revokeStickerObjectUrls();picker?.remove();stickerPickerAssistantMode=false;};
+    const close=()=>{revokeStickerObjectUrls();picker?.remove();stickerPickerAssistantMode=false;stickerPickerReactionTarget=null;};
     $(".gboard-handle-wrap",picker)?.addEventListener("click",close);
     picker?.addEventListener("click",event=>{if(event.target===picker)close();});
     $$("[data-sticker-tab]",picker).forEach(button=>button.addEventListener("click",()=>{
@@ -1969,6 +2127,12 @@
       if(emoji){
         const value=emoji.dataset.emoji;recentEmojis=[value,...recentEmojis.filter(x=>x!==value)].slice(0,32);
         localStorage.setItem("clawlink-recent-emojis",JSON.stringify(recentEmojis));
+        if (stickerPickerReactionTarget) {
+          const target = stickerPickerReactionTarget;
+          close();
+          applyMessageReaction(target.message, target.chat, value);
+          return;
+        }
         const input=stickerPickerAssistantMode?$("#assistant-input"):$("#chat-input");if(input){const start=input.selectionStart??input.value.length,end=input.selectionEnd??input.value.length;input.value=input.value.slice(0,start)+value+input.value.slice(end);input.setSelectionRange(start+value.length,start+value.length);input.dispatchEvent(new Event("input",{bubbles:true}));input.focus();}
         return;
       }
@@ -1976,6 +2140,10 @@
       const send=event.target.closest("[data-sticker-send]");
       const online=event.target.closest("[data-online-sticker-send]");
       const gif=event.target.closest("[data-giphy-send]");
+      if (stickerPickerReactionTarget && (send || online || gif)) {
+        toast("WhatsApp reactions support emoji only. Stickers and GIFs cannot be attached as reactions by the current message protocol.", "warning");
+        return;
+      }
       if(stickerPickerBusy)return;
       try {
         stickerPickerBusy=true;
@@ -2056,12 +2224,24 @@
     $("#chat-attach")?.addEventListener("click", () => $("#chat-media-input")?.click());
     $("#chat-stickers")?.addEventListener("click", () => openStickerPicker(chat));
     const messageScroll = $("#message-scroll");
+    let historyScrollFrame = 0;
+    messageScroll?.addEventListener("scroll", () => {
+      if (historyScrollFrame) return;
+      historyScrollFrame = requestAnimationFrame(() => {
+        historyScrollFrame = 0;
+        // Load the next older batch well before the reader reaches the top.
+        if (messageScroll.scrollTop < 620) loadOlderMessageBatch(chat, messageScroll);
+      });
+    }, { passive: true });
     let mediaHoldTimer = 0;
     let heldMediaTarget = null;
     let suppressMediaClick = false;
     messageScroll?.addEventListener("pointerdown", event => {
       const target = event.target.closest("[data-media-kind]");
       if (!target || event.pointerType === "mouse" && event.button !== 0) return;
+      // Message rows use one unified long-press sheet so media, stickers and
+      // text messages all expose the same reaction controls.
+      if (target.closest(".message-row")) return;
       heldMediaTarget = target;
       suppressMediaClick = false;
       mediaHoldTimer = window.setTimeout(() => {
@@ -2369,6 +2549,22 @@
     updateReplyBar(chatId);
   }
 
+  function applyMessageReaction(message, chat, emoji) {
+    if (!message || !chat || !bridge || !message.id || String(message.id).startsWith("local-")) {
+      toast("Reactions are available only for synced WhatsApp messages.", "warning");
+      return;
+    }
+    const current = String(message.reaction || "");
+    const next = emoji === current ? "" : String(emoji || "");
+    const ok = nativeCall("react", chat.id, String(message.id), next);
+    if (ok === null || ok === false || ok === "false") {
+      toast("Could not send that reaction.", "error");
+      return;
+    }
+    message.reaction = next;
+    updateVisibleConversationMessages();
+  }
+
   function openMessageActions(message, chat) {
     if (!message || !chat) return;
     const bodyText = String(message.body || "").trim();
@@ -2380,7 +2576,7 @@
     const quick = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
     if (navigator.vibrate) { try { navigator.vibrate(12); } catch (_) {} }
     openModal(`<div class="menu-sheet-handle" aria-hidden="true"></div>
-      ${canReact ? `<div class="reaction-strip" role="group" aria-label="React to this message">${quick.map((emoji) => `<button type="button" class="reaction-pick${current === emoji ? " is-active" : ""}" data-react-emoji="${emoji}" aria-label="React with ${emoji}">${emoji}</button>`).join("")}${current ? `<button type="button" class="reaction-pick reaction-clear" data-react-emoji="" aria-label="Remove reaction">${iconSvg("x")}</button>` : ""}</div>` : ""}
+      ${canReact ? `<div class="reaction-strip" role="group" aria-label="React to this message">${quick.map((emoji) => `<button type="button" class="reaction-pick${current === emoji ? " is-active" : ""}" data-react-emoji="${emoji}" aria-label="React with ${emoji}">${emoji}</button>`).join("")}${current ? `<button type="button" class="reaction-pick reaction-clear" data-react-emoji="" aria-label="Remove reaction">${iconSvg("x")}</button>` : ""}<button type="button" class="reaction-pick reaction-more" data-react-more aria-label="More reactions" title="More reactions">+</button></div>` : ""}
       <div class="message-action-preview"><b>${esc(message.fromMe ? "You" : (message.sender || "Message"))}</b><span>${esc(preview)}</span></div>
       <div class="overflow-menu-list menu-sheet-list message-action-list">
         <button type="button" data-message-action="reply">${iconSvg("reply")}<span><b>Reply</b><small>Quote this message in your reply</small></span></button>
@@ -2389,13 +2585,12 @@
       </div>`, "menu-sheet");
     $$("[data-react-emoji]").forEach((button) => button.addEventListener("click", () => {
       const emoji = button.dataset.reactEmoji || "";
-      const next = emoji === current ? "" : emoji;
       closeModal();
-      if (!bridge) { toast("Reactions are available in the Android app.", "error"); return; }
-      const ok = nativeCall("react", chat.id, String(message.id), next);
-      if (ok === null || ok === false || ok === "false") { toast("Could not send that reaction.", "error"); return; }
-      message.reaction = next;
-      updateVisibleConversationMessages();
+      applyMessageReaction(message, chat, emoji);
+    }));
+    $$("[data-react-more]").forEach((button) => button.addEventListener("click", () => {
+      closeModal();
+      openStickerPicker(chat, { message, chat, current });
     }));
     $$("[data-message-action]").forEach((button) => button.addEventListener("click", async () => {
       const action = button.dataset.messageAction;
@@ -3617,7 +3812,17 @@
     const local = $("#local-sync-enabled"), obs = $("#obsidian-sync-enabled");
     if (!local) return;
     local.checked = Boolean(state.settings.localArchiveEnabled); obs.checked = Boolean(state.settings.obsidianEnabled);
-    $("#local-sync-status").textContent = status.localSelected ? `Folder selected · ${status.queued || 0} queued` : "Choose a folder to begin.";
+    const archiveError = String(status.lastWriteError || "").trim();
+    const archiveQueued = Number(status.queued || 0);
+    $("#local-sync-status").textContent = !status.localSelected
+      ? (state.settings.localArchiveEnabled ? "Choose a folder to begin; queued messages will be kept." : "Choose a folder to begin.")
+      : archiveError
+        ? `Write failed · ${archiveQueued} waiting · ${archiveError}`
+        : archiveQueued
+          ? `Folder selected · ${archiveQueued} waiting to write`
+          : status.lastWriteAt
+            ? `Archive up to date · last write ${new Date(status.lastWriteAt).toLocaleTimeString()}`
+            : "Folder selected · waiting for messages";
     $("#local-sync-folder-label").textContent = status.localSelected ? "Archive folder configured" : "No folder selected";
     $("#obsidian-url").value = state.settings.obsidianBaseUrl || "";
     $("#obsidian-path").value = state.settings.obsidianVaultPath || "ClawVault";

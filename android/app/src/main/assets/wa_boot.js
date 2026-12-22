@@ -1093,7 +1093,7 @@
         subscribePresence(chatId);
         var chat = await window.WWebJS.getChat(chatId, { getAsModel: false });
         if (!chat || !chat.msgs) throw new Error('Chat history is not available yet');
-        var models = chat.msgs.getModelsArray().slice(-100);
+        var models = chat.msgs.getModelsArray().slice(); // Export every message WhatsApp has already loaded for this chat.
         models.forEach(attachAck);
         var messages = models.map(function (msg) {
           try {

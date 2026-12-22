@@ -3194,3 +3194,51 @@ input::placeholder, textarea::placeholder { color:var(--muted); opacity:1; }
   .message-row .message-bubble.sticker-bubble .message-sticker-wrap .message-media-image img,
   .message-bubble.sticker-bubble .message-media-image img { max-height:150px !important; }
 }
+
+
+/* V3.74 chat performance + IME positioning: preserve the visible viewport and
+   keep the composer directly above the actual keyboard/system navigation edge. */
+.message-scroll {
+  overflow-anchor: none;
+  scroll-behavior: auto;
+}
+.message-scroll > .message-row,
+.message-scroll > .day-divider {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
+}
+@media (max-width:760px), (hover:none) and (pointer:coarse), (max-width:1000px) and (max-height:500px) and (orientation:landscape) {
+  #app-shell.chat-open nav.bottom-nav.chat-composer-dock {
+    bottom: calc(4px + max(var(--android-nav-inset, 0px), env(safe-area-inset-bottom, 0px)) + var(--android-keyboard-inset, 0px)) !important;
+  }
+  :root[data-keyboard-open="true"] #app-shell.chat-open nav.bottom-nav.chat-composer-dock {
+    bottom: calc(4px + max(var(--android-nav-inset, 0px), env(safe-area-inset-bottom, 0px)) + var(--android-keyboard-inset, 0px)) !important;
+  }
+}
+
+
+/* V3.75: restore the frosted-glass mobile navigation surface. Keep this
+   final override after legacy chat-dock rules so opaque backgrounds cannot
+   silently replace the glass treatment. */
+@media (max-width:760px), (hover:none) and (pointer:coarse), (max-width:1000px) and (max-height:500px) and (orientation:landscape) {
+  #app-shell nav.bottom-nav,
+  #app-shell.chat-open nav.bottom-nav.chat-composer-dock {
+    background:rgba(19,27,35,.66) !important;
+    background-image:none !important;
+    border:1px solid rgba(235,245,255,.22) !important;
+    box-shadow:0 12px 34px rgba(0,0,0,.30),
+      inset 0 1px 0 rgba(255,255,255,.19),
+      inset 0 -1px 0 rgba(255,255,255,.035) !important;
+    -webkit-backdrop-filter:blur(24px) saturate(1.55) !important;
+    backdrop-filter:blur(24px) saturate(1.55) !important;
+    isolation:isolate;
+  }
+  :root[data-theme="LIGHT"] #app-shell nav.bottom-nav,
+  :root[data-theme="LIGHT"] #app-shell.chat-open nav.bottom-nav.chat-composer-dock {
+    background:rgba(244,249,253,.70) !important;
+    border-color:rgba(255,255,255,.78) !important;
+    box-shadow:0 12px 34px rgba(30,45,60,.15),
+      inset 0 1px 0 rgba(255,255,255,.88),
+      inset 0 -1px 0 rgba(35,65,90,.045) !important;
+  }
+}

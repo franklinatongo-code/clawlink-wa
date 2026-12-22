@@ -1410,6 +1410,7 @@ class WhatsAppEngine(private val app: ClawLinkApplication) {
                 imageDataUrls = images,
             )
             val result = if (app.settings.current().aiEnabled) Llm.complete(settings, app.settings.apiKey(), finalMessages, systemPrompt) else LlmResult.Failure("AI was paused before the response completed.", false)
+            if (result is LlmResult.Failure) Log.w("ClawLinkAI", "Assistant provider request failed: ${result.message}")
             if (result is LlmResult.Success && app.settings.current().aiEnabled) app.store.addAssistant("assistant", result.text)
             AppEvents.emit("aiResult", aiResultJson(requestId, "", "assistant", result))
             } catch (error: Exception) {

@@ -91,6 +91,15 @@ class AppBridge(
     }
 
     @JavascriptInterface
+    fun getOlderMessages(chatId: String, beforeTimestamp: String, beforeRowId: String, limit: String): String {
+        if (chatId.isBlank() || chatId.length > 300) return "[]"
+        val timestamp = beforeTimestamp.toLongOrNull() ?: return "[]"
+        val rowId = beforeRowId.toLongOrNull() ?: return "[]"
+        val pageSize = (limit.toIntOrNull() ?: 80).coerceIn(1, 120)
+        return app.store.messagesJson(chatId, pageSize, timestamp, rowId).toString()
+    }
+
+    @JavascriptInterface
     fun openAddContact(name: String, phone: String, email: String): Boolean {
         val cleanName = name.trim().take(80)
         val cleanPhone = phone.trim().take(24)

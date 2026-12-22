@@ -11,8 +11,8 @@ android {
         applicationId = "app.waweb.local"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "3.72"
+        versionCode = 17
+        versionName = "3.75"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

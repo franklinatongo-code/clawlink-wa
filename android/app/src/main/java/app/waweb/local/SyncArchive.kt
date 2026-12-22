@@ -20,6 +20,9 @@ class SyncArchive(private val app: ClawLinkApplication) {
     private val handler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
     private val flushGate = Any()
+    @Volatile private var lastWriteError: String = ""
+    @Volatile private var lastWriteAt: Long = 0L
+    @Volatile private var successfulWrites: Long = 0L
     private val worker = Runnable { executor.execute { flush() }; schedule() }
     init { schedule() }
     fun reschedule() = schedule()
@@ -40,6 +43,9 @@ class SyncArchive(private val app: ClawLinkApplication) {
         val s = app.settings.current(); put("localEnabled", s.localArchiveEnabled); put("localSelected", s.localArchiveUri.isNotBlank())
         put("obsidianEnabled", s.obsidianEnabled); put("obsidianConfigured", s.obsidianBaseUrl.isNotBlank() && ObsidianKeyStore(app).get().isNotBlank())
         put("queued", JSONArray(prefs.getString("queue", "[]") ?: "[]").length())
+        put("lastWriteError", lastWriteError)
+        put("lastWriteAt", lastWriteAt)
+        put("successfulWrites", successfulWrites)
     }
 
     /** Called off the main thread when the tree picker returns a folder. */
@@ -62,7 +68,9 @@ class SyncArchive(private val app: ClawLinkApplication) {
             }
             if (snapshot.isEmpty()) return
             val s = app.settings.current()
-            val localNeeded = s.localArchiveEnabled && s.localArchiveUri.isNotBlank()
+            val localEnabled = s.localArchiveEnabled
+            val localNeeded = localEnabled && s.localArchiveUri.isNotBlank()
+            val localAwaitingFolder = localEnabled && s.localArchiveUri.isBlank()
             val obsKey = if (s.obsidianEnabled && s.obsidianBaseUrl.isNotBlank()) ObsidianKeyStore(app).get() else ""
             val obsNeeded = obsKey.isNotBlank()
             val processed = HashMap<String, JSONObject?>()
@@ -70,11 +78,18 @@ class SyncArchive(private val app: ClawLinkApplication) {
                 val id = item.optString("id")
                 var localDone = item.optBoolean("localDone", false)
                 var obsDone = item.optBoolean("obsDone", false)
-                if (!localDone && localNeeded) localDone = writeLocal(Uri.parse(s.localArchiveUri), item)
+                if (!localDone && localNeeded) {
+                    localDone = writeLocal(Uri.parse(s.localArchiveUri), item)
+                    if (localDone) {
+                        lastWriteError = ""
+                        lastWriteAt = System.currentTimeMillis()
+                        successfulWrites++
+                    }
+                }
                 if (!obsDone && obsNeeded && s.obsidianEnabled && s.obsidianBaseUrl.isNotBlank()) {
                     obsDone = writeObsidian(s, obsKey, item)
                 }
-                if ((localNeeded && !localDone) || (obsNeeded && !obsDone) || (!localNeeded && !obsNeeded)) {
+                if ((localNeeded && !localDone) || localAwaitingFolder || (obsNeeded && !obsDone) || (!localNeeded && !localAwaitingFolder && !obsNeeded)) {
                     item.put("localDone", localDone); item.put("obsDone", obsDone); processed[id] = item
                 } else {
                     processed[id] = null
@@ -130,9 +145,17 @@ class SyncArchive(private val app: ClawLinkApplication) {
         file = file ?: DocumentsContract.createDocument(resolver, parent, "text/markdown", name) ?: return false
         val existing = resolver.openInputStream(file!!)?.bufferedReader()?.use { it.readText() }.orEmpty()
         val id = item.optString("id"); if (existing.contains("<!-- clawlink:$id -->")) return true
-        resolver.openOutputStream(file!!, "wt")?.bufferedWriter()?.use { it.write(existing); it.write(line(item)) } ?: return false
+        val output = resolver.openOutputStream(file!!, "wt")
+        if (output == null) {
+            lastWriteError = "The selected folder provider did not open the archive file for writing."
+            return false
+        }
+        output.bufferedWriter(Charsets.UTF_8).use { it.write(existing); it.write(line(item)) }
         true
-        } catch (_: Exception) { false }
+        } catch (error: Exception) {
+            lastWriteError = (error.message ?: error.javaClass.simpleName).take(300)
+            false
+        }
     }
 
     private fun writeObsidian(s: AppSettings, authKey: String, item: JSONObject): Boolean {

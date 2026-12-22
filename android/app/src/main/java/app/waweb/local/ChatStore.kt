@@ -620,21 +620,37 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
     }
 
     @Synchronized
-    fun messagesJson(chatId: String, limit: Int = 220): JSONArray {
+    fun messagesJson(
+        chatId: String,
+        limit: Int = 220,
+        beforeTimestamp: Long? = null,
+        beforeRowId: Long? = null,
+    ): JSONArray {
         val array = JSONArray()
+        if (chatId.isBlank() || chatId.length > 300) return array
+        val limitClause = if (limit <= 0 && beforeTimestamp == null) "" else " LIMIT ${limit.coerceIn(1, 220)}"
+        val beforeClause = if (beforeTimestamp != null && beforeRowId != null) {
+            " AND (timestamp < ? OR (timestamp = ? AND rowid < ?))"
+        } else ""
+        val queryArgs = if (beforeTimestamp != null && beforeRowId != null) {
+            arrayOf(chatId, beforeTimestamp.toString(), beforeTimestamp.toString(), beforeRowId.toString())
+        } else {
+            arrayOf(chatId)
+        }
         readableDatabase.rawQuery(
             """SELECT id, body, sender, timestamp, from_me, type, status, quoted_id, quoted_body,
                       quoted_sender, reaction, media_desc, sender_id, media_path, media_mime, filename,
-                      (SELECT avatar_data FROM contact_avatars WHERE contact_avatars.id = messages.sender_id) AS sender_avatar
+                      (SELECT avatar_data FROM contact_avatars WHERE contact_avatars.id = messages.sender_id) AS sender_avatar,
+                      rowid AS cursor
                FROM messages
-               WHERE chat_id = ?
+               WHERE chat_id = ?$beforeClause
                  AND type NOT IN ('gp2','protocol','e2e_notification','notification_template','notification',
                                   'message_history_notice','group-history','album','ciphertext','ciphertext_v2',
                                   'revoked','poll_creation','poll_result_snapshot','rich_response','call_log',
                                   'sender_key_distribution','payment','product','order','buttons_response',
                                   'template_button_reply','scheduled_call','call')
-               ORDER BY timestamp DESC""" + if (limit > 0) " LIMIT $limit" else "",
-            arrayOf(chatId),
+               ORDER BY timestamp DESC, rowid DESC$limitClause""",
+            queryArgs,
         ).use { cursor ->
             val rows = mutableListOf<JSONObject>()
             while (cursor.moveToNext()) {
@@ -678,6 +694,7 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, "clawlink.db", nul
                     if (savedName.isNotBlank()) put("filename", savedName)
                     val senderAvatar = cursor.getString(16).orEmpty()
                     if (senderAvatar.isNotBlank()) put("senderAvatar", senderAvatar)
+                    put("cursor", cursor.getLong(17))
                 })
             }
             rows.asReversed().forEach(array::put)

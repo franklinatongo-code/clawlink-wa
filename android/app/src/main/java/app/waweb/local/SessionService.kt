@@ -66,7 +66,7 @@ class SessionService : Service() {
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Clawlink V3.72")
+            .setContentTitle("Clawlink V3.74")
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
